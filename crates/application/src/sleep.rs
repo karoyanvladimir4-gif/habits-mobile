@@ -21,6 +21,14 @@ pub struct LogSleep {
     pub note: String,
     /// Period index within the day (`0` = primary night / first nap).
     pub slot: u32,
+    /// Minutes to fall asleep after going to bed.
+    pub latency_minutes: u16,
+    /// Night awakenings count.
+    pub awakenings: u16,
+    /// Total minutes awake during the night.
+    pub awakening_minutes: u16,
+    /// Factors such as coffee, screen, sport, stress, late meal.
+    pub factors: Vec<String>,
 }
 
 impl LogSleep {
@@ -42,6 +50,10 @@ impl LogSleep {
             quality,
             note: note.into(),
             slot: 0,
+            latency_minutes: 0,
+            awakenings: 0,
+            awakening_minutes: 0,
+            factors: Vec::new(),
         }
     }
 }
@@ -68,12 +80,65 @@ impl SleepService {
             &command.note,
         )?;
         record.slot = command.slot;
+        record.set_context(
+            command.latency_minutes,
+            command.awakenings,
+            command.awakening_minutes,
+            &command.factors,
+        )?;
+        let conflicts = self.conflicts(&record)?;
+        if !conflicts.is_empty() {
+            return Err(AppError::invalid(
+                "Этот период сна пересекается с уже записанным. Проверьте время начала и окончания.",
+            ));
+        }
         self.sleep.upsert(&record)?;
         self.sleep
             .list_for_date(command.date)?
             .into_iter()
             .find(|stored| stored.kind == command.kind && stored.slot == command.slot)
             .ok_or_else(|| AppError::NotFound("stored sleep record".to_owned()))
+    }
+
+    /// Existing records whose time window overlaps `candidate` (the same
+    /// `(date, kind, slot)` is ignored because it will be replaced).
+    pub fn conflicts(&self, candidate: &SleepRecord) -> AppResult<Vec<SleepRecord>> {
+        let start = candidate
+            .date
+            .pred_opt()
+            .unwrap_or(candidate.date)
+            .max(candidate.bedtime.date_naive());
+        let end = candidate
+            .date
+            .succ_opt()
+            .unwrap_or(candidate.date)
+            .max(candidate.wake_time.date_naive());
+        let Ok(range) = DateRange::new(start.min(candidate.date), end.max(candidate.date)) else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .sleep
+            .list_between(range)?
+            .into_iter()
+            .filter(|record| {
+                !(record.date == candidate.date
+                    && record.kind == candidate.kind
+                    && record.slot == candidate.slot)
+            })
+            .filter(|record| record.overlaps(candidate))
+            .collect())
+    }
+
+    /// Paginated history, newest first, for the full sleep journal.
+    pub fn history_page(
+        &self,
+        range: DateRange,
+        offset: usize,
+        limit: usize,
+    ) -> AppResult<Vec<SleepRecord>> {
+        let mut records = self.sleep.list_between(range)?;
+        records.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.bedtime.cmp(&a.bedtime)));
+        Ok(records.into_iter().skip(offset).take(limit).collect())
     }
 
     pub fn night(&self, date: NaiveDate) -> AppResult<Option<SleepRecord>> {
@@ -150,14 +215,23 @@ mod tests {
 
     fn nap(slot: u32) -> LogSleep {
         let date = NaiveDate::from_ymd_opt(2026, 2, 2).unwrap();
+        let start_hour = 14 + slot.min(5);
         LogSleep {
             date,
             kind: SleepKind::Nap,
-            bedtime: offset().with_ymd_and_hms(2026, 2, 2, 14, 0, 0).unwrap(),
-            wake_time: offset().with_ymd_and_hms(2026, 2, 2, 15, 0, 0).unwrap(),
+            bedtime: offset()
+                .with_ymd_and_hms(2026, 2, 2, start_hour, 0, 0)
+                .unwrap(),
+            wake_time: offset()
+                .with_ymd_and_hms(2026, 2, 2, start_hour, 45, 0)
+                .unwrap(),
             quality: 3,
             note: String::new(),
             slot,
+            latency_minutes: 0,
+            awakenings: 0,
+            awakening_minutes: 0,
+            factors: Vec::new(),
         }
     }
 
@@ -222,5 +296,48 @@ mod tests {
         let naps = service.naps_on(command(3).date).unwrap();
         assert_eq!(naps.len(), 2);
         assert_eq!(naps[1].quality.value(), 5);
+    }
+
+    #[test]
+    fn context_is_saved_and_overlaps_are_rejected() {
+        let repo = Arc::new(FakeSleepRepository::default());
+        let service = SleepService::new(repo);
+        let mut first = command(4);
+        first.latency_minutes = 25;
+        first.awakenings = 2;
+        first.awakening_minutes = 20;
+        first.factors = vec!["кофе".into(), "экран".into()];
+        let night = service.log_sleep(&first).unwrap();
+        assert_eq!(night.latency_minutes, 25);
+        assert_eq!(night.factors, vec!["кофе", "экран"]);
+        assert_eq!(night.actual_sleep_minutes(), 8 * 60 - 45);
+
+        let mut overlapping = nap(1);
+        overlapping.bedtime = offset().with_ymd_and_hms(2026, 2, 2, 6, 30, 0).unwrap();
+        overlapping.wake_time = offset().with_ymd_and_hms(2026, 2, 2, 7, 30, 0).unwrap();
+        let error = service.log_sleep(&overlapping).unwrap_err();
+        assert!(error.user_message().contains("пересекается"));
+    }
+
+    #[test]
+    fn history_page_returns_newest_first_in_pages() {
+        let repo = Arc::new(FakeSleepRepository::default());
+        let service = SleepService::new(repo);
+        service.log_sleep(&command(4)).unwrap();
+        let mut second = command(5);
+        second.date = NaiveDate::from_ymd_opt(2026, 2, 3).unwrap();
+        second.bedtime = offset().with_ymd_and_hms(2026, 2, 2, 23, 0, 0).unwrap();
+        second.wake_time = offset().with_ymd_and_hms(2026, 2, 3, 7, 0, 0).unwrap();
+        service.log_sleep(&second).unwrap();
+        let range = DateRange::new(
+            NaiveDate::from_ymd_opt(2026, 2, 1).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 2, 3).unwrap(),
+        )
+        .unwrap();
+        let page = service.history_page(range, 0, 1).unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].date, second.date);
+        let page2 = service.history_page(range, 1, 1).unwrap();
+        assert_eq!(page2[0].date, command(4).date);
     }
 }

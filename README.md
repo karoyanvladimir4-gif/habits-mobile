@@ -1,32 +1,34 @@
 # Привычки для Android (Habits Mobile)
 
-[![Download APK](https://img.shields.io/badge/Download_APK-0.4.0-FF9A63?style=for-the-badge&logo=android&logoColor=white)](https://github.com/karoyanvladimir4-gif/habits-mobile/releases/latest/download/habits-mobile-arm64-v8a.apk)
+[![Download APK](https://img.shields.io/badge/Download_APK-0.6.0-FF9A63?style=for-the-badge&logo=android&logoColor=white)](https://github.com/karoyanvladimir4-gif/habits-mobile/releases/latest/download/habits-mobile-arm64-v8a.apk)
 [![Latest release](https://img.shields.io/github/v/release/karoyanvladimir4-gif/habits-mobile?style=for-the-badge&color=C0491F)](https://github.com/karoyanvladimir4-gif/habits-mobile/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2F7A58?style=for-the-badge)](LICENSE)
 
 [![Rust 2024](https://img.shields.io/badge/Rust-2024-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Slint 1.19](https://img.shields.io/badge/UI-Slint_1.19-6C4AB6)](https://slint.dev)
 [![Android 8+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](#готовые-apk)
-[![Zero permissions](https://img.shields.io/badge/permissions-0-2F7A58)](#что-учтено-для-android)
-[![Offline](https://img.shields.io/badge/network-offline-3D5A80)](#что-учтено-для-android)
-[![Tests](https://img.shields.io/badge/tests-317_passing-2F7A58)](TEST_RESULTS.md)
+[![No Internet](https://img.shields.io/badge/network-offline-3D5A80)](#что-учтено-для-android)
+[![Tests](https://img.shields.io/badge/tests-356_passing-2F7A58)](HABITS_300_IMPLEMENTATION.md)
 
 ### Скачать
 
-**[APK 0.4.0 · 11 МБ · Android 8.0+ · ARM64](https://github.com/karoyanvladimir4-gif/habits-mobile/releases/latest/download/habits-mobile-arm64-v8a.apk)**
+**[APK 0.6.0 · 11,2 МБ · Android 8.0+ · ARM64](https://github.com/karoyanvladimir4-gif/habits-mobile/releases/latest/download/habits-mobile-arm64-v8a.apk)**
 
-Один файл — без Google Play, аккаунтов, рекламы и интернета. **0 разрешений.** Скачайте
-APK на телефон, разрешите установку из неизвестных источников и запустите. Все данные
-остаются на устройстве. Исходники и инструкция по сборке — ниже.
+Один файл — без Google Play, аккаунтов, рекламы и интернета. Разрешения `INTERNET` нет;
+локальные разрешения нужны только для уведомлений, будильников, виджетов, вибрации и
+foreground-таймера. Скачайте APK на телефон, разрешите установку из неизвестных
+источников и запустите. Все данные остаются на устройстве. Исходники и инструкция по
+сборке — ниже.
 
 **English in one paragraph.** Habits is a private, fully offline habit, sleep, time and
-mood tracker for Android written in Rust + Slint. One 11 MB APK for ARM64 phones
-(Android 8.0+), **zero permissions**, no network, no accounts. Everything is
-personalizable: a home screen of 22 cards (drag-to-reorder, compact/large variants, live
-preview), sleep schedule with weekends and multiple periods per day, 25 analytics blocks,
-7 notification categories, 8 themes plus custom colours with WCAG-checked contrast, and a
-manual sleep history. Data lives in a local SQLite database with backups and export.
-See the [0.4.0 personalization report](PERSONALIZATION_REPORT.md).
+mood tracker for Android written in Rust + Slint with a thin Java/JNI platform layer for
+system notifications, widgets, quick-settings tiles, Storage Access Framework, foreground
+timer and share sheet. One 11 MB APK for ARM64 phones (Android 8.0+), **no INTERNET
+permission**, no accounts, no telemetry. Everything is personalizable: 22 home cards,
+sleep schedule with weekends and multiple periods per day, 25 analytics blocks,
+8 themes plus custom colours with WCAG-checked contrast, 7 notification categories and a
+local SQLite database (schema v8) with encrypted backups and export. See the
+[0.6.0 implementation report](HABITS_300_IMPLEMENTATION.md).
 
 Мобильная версия настольного проекта **«Привычки»** — локальный трекер привычек, сна,
 времени, дневника и аналитики. Перенесены **все возможности** оригинального
@@ -47,6 +49,46 @@ See the [0.4.0 personalization report](PERSONALIZATION_REPORT.md).
   с огромным запасом; `target/` — временные артефакты сборки, которые удаляются
   `cargo clean`).
 
+> **Обновление 0.6.0 — нативный Android-слой (Java + JNI) без INTERNET (30 декабря 2026).**
+> Добавлен тонкий Android-слой (`crates/presentation/android/java/com/habits/mobile/`):
+> **POST_NOTIFICATIONS**, расписание **AlarmManager** на 14 дней, `ReminderReceiver`
+> с действиями **«Выполнено», «+1», «Через 30 мин», «Пропустить»** (пишут в ту же
+> SQLite-базу одной транзакцией, даже если приложение закрыто), `BootReceiver`
+> (BOOT_COMPLETED / TIME_SET / TIMEZONE_CHANGED / MY_PACKAGE_REPLACED),
+> **foreground `TimerService`** с хронометром и обратным отсчётом, **SAF-пикер**
+> для импорта и сохранения экспорта (`ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`),
+> **«Поделиться»** через `ACTION_SEND` и собственный `ContentProvider`, **App Shortcuts**,
+> виджет **«Привычки на сегодня»** с отметкой в один тап, малый виджет **2×2**,
+> плитки быстрых настроек **«Фокус»** и **«Заметка»**, **FLAG_SECURE**, настоящие
+> тактильный отклик (`performHapticFeedback`) и звуки (`ToneGenerator`),
+> монохромная иконка Android 13+ и SplashScreen Android 12+. Приложение остаётся
+> офлайн: разрешения `INTERNET` по-прежнему нет. Тестов: **356**; APK 0.6.0
+> (versionCode 6) собран `cargo-apk2`. В таблице `HABITS_300_IMPLEMENTATION.md`:
+> **63 готово, 115 частично, 35 сделано ранее, 87 не реализовано, 0 заблокировано**.
+>
+> **Обновление 0.5.0 — реализация улучшений из `habits-300-uluchsheniy.md` (29 декабря 2026).**
+> Схема БД — **v8** (аддитивная миграция `0008_wellbeing_and_planning.sql`, данные v1–v7
+> сохраняются, тест v7→v8). Добавлены: планирование привычек (даты начала/окончания,
+> цель-лимит «не больше», мотивация, привязка, «если—то», несколько напоминаний),
+> расписания «N раз в месяц» и «N-й день недели месяца», дублирование привычек,
+> защита от циклов, стабильность за 30 дней, сложность отметок, заморозки, глобальная
+> пауза, вечерний ритуал, «следующее дело» и «сложный день»; таймер с фазами
+> «работа/перерыв/длинный перерыв» и автопереходами, связь с привычкой, проекты,
+> причины прерывания, подсказки занятий и бюджеты категорий; сон с засыпанием,
+> пробуждениями, факторами, проверкой пересечений, скользящим долгом 7–30 дней и
+> понятной регулярностью; дневник с автосохранением раз в секунду, временем, эмоциями,
+> банком вопросов, «в этот день» и картой факторов настроения; аналитика с тремя
+> выводами, порогом 14 пар и осторожными формулировками; уведомления с тихими часами,
+> дневным лимитом, тёплыми текстами и скрытием содержимого; онбординг с выбором языка
+> и цели, простой режим, AMOLED-тема, высокий контраст, выбор начала дня, полное
+> удаление данных с подтверждением словом, выборочный экспорт, crash-отчёты и CI.
+> Тестов: **355** (было 317), `cargo clippy --workspace --all-targets -- -D warnings`
+> и `cargo fmt --all -- --check` чистые. Полная таблица всех 300 пунктов со статусами
+> и ограничениями — [`HABITS_300_IMPLEMENTATION.md`](HABITS_300_IMPLEMENTATION.md);
+> формат экспорта — [`docs/EXPORT_FORMAT.md`](docs/EXPORT_FORMAT.md), архитектура —
+> [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Android-сборка и проверка на
+> устройстве в этом окружении не запускались.
+>
 > **Обновление 0.4.0 — полная персонализация и UX-переработка (29 декабря 2026).**
 > Приложение стало настраиваемым целиком: **главный экран** (22 карточки — включать,
 > скрывать, перетаскивать, выбирать компактный/подробный и крупный вид, живой

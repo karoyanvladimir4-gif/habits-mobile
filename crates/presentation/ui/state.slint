@@ -157,6 +157,8 @@ export global AppState {
     // 0 = none, 1 = morning, 2 = day, 3 = evening.
     in-out property <int> new-habit-routine: 0;
     in-out property <bool> new-habit-negative: false;
+    // Limit habit: reaching no more than the target counts as done.
+    in-out property <bool> new-habit-at-most: false;
     // Next due dates for the schedule currently selected in the form.
     in-out property <string> new-habit-preview: "";
     in-out property <string> habits-search: "";
@@ -330,6 +332,7 @@ export global AppState {
     in-out property <string> pomodoro-label: "Помидор 25 мин";
     in-out property <bool> settings-compact-cards: false;
     in-out property <string> settings-import-status: "";
+    in-out property <string> wipe-confirm-text: "";
     // Passphrase-encrypted backup card (Data section of Settings).
     in-out property <string> encrypted-passphrase: "";
     in-out property <string> encrypted-status: "";
@@ -364,6 +367,7 @@ export global AppState {
     // ---- onboarding & quick panel ---------------------------------------
     in-out property <bool> show-onboarding: false;
     in-out property <int> onboarding-step: 0;
+    in-out property <string> onboarding-goal: "";
     in-out property <[TemplateChip]> onboarding-templates: [];
     in-out property <bool> show-quick-panel: false;
     in-out property <string> quick-time-activity: "";
@@ -539,6 +543,22 @@ export global AppState {
     in-out property <bool> settings-timezone-custom: false;
     in-out property <string> settings-now-preview: "";
     in-out property <bool> settings-auto-refresh: true;
+    // ---- 0.5 settings: simple mode, readability, calm notifications ------
+    in-out property <bool> settings-simple-mode: false;
+    in-out property <bool> settings-amoled: false;
+    in-out property <bool> settings-high-contrast: false;
+    in-out property <bool> settings-timer-auto-break: false;
+    in-out property <bool> settings-timer-auto-work: false;
+    in-out property <bool> settings-quiet-hours: false;
+    in-out property <bool> settings-warm-texts: true;
+    in-out property <bool> settings-hide-lock-content: false;
+    in-out property <bool> settings-journal-focus: false;
+    in-out property <bool> settings-journal-mood-chips: true;
+    in-out property <bool> settings-privacy-recents: true;
+    in-out property <bool> settings-evening-ritual: true;
+    in-out property <bool> settings-haptics: true;
+    in-out property <bool> settings-sounds: true;
+    in-out property <int> settings-day-start: 0;
 
     // ---- settings hub ----------------------------------------------------
     in-out property <bool> settings-hub-visible: true;

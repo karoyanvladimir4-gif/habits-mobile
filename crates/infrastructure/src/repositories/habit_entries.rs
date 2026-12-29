@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use chrono::NaiveDate;
-use habits_domain::habit_entry::HabitEntry;
+use habits_domain::habit_entry::{HabitDifficulty, HabitEntry, HabitEvent};
 use habits_domain::ids::{HabitEntryId, HabitId};
 use habits_domain::ports::{HabitEntryRepository, RepoResult};
 use habits_domain::range::DateRange;
@@ -9,10 +9,11 @@ use rusqlite::{OptionalExtension, Row, params};
 
 use crate::codec;
 use crate::db::SqliteDatabase;
-use crate::error::{conversion_error, map_sqlite_error};
+use crate::error::{conversion_error, invalid_data, map_sqlite_error};
 
-const COLUMNS: &str =
-    "id, habit_id, entry_date, amount, target_snapshot, completed, note, logged_at, skipped";
+const COLUMNS: &str = "id, habit_id, entry_date, amount, target_snapshot, completed, note, \
+                       logged_at, skipped, updated_at, difficulty, skip_reason, \
+                       timezone_offset_minutes, events_json";
 
 #[derive(Clone)]
 pub struct SqliteHabitEntryRepository {
@@ -27,6 +28,10 @@ impl SqliteHabitEntryRepository {
 }
 
 fn row_to_entry(row: &Row<'_>) -> rusqlite::Result<HabitEntry> {
+    let logged_at = codec::instant_from_db(&row.get::<_, String>(7)?).map_err(conversion_error)?;
+    let updated_at: Option<String> = row.get(9)?;
+    let difficulty: Option<i64> = row.get(10)?;
+    let events_json: String = row.get(13)?;
     Ok(HabitEntry {
         id: HabitEntryId::from_str(&row.get::<_, String>(0)?).map_err(conversion_error)?,
         habit_id: HabitId::from_str(&row.get::<_, String>(1)?).map_err(conversion_error)?,
@@ -36,7 +41,29 @@ fn row_to_entry(row: &Row<'_>) -> rusqlite::Result<HabitEntry> {
         completed: row.get::<_, i64>(5)? != 0,
         skipped: row.get::<_, i64>(8)? != 0,
         note: row.get(6)?,
-        logged_at: codec::instant_from_db(&row.get::<_, String>(7)?).map_err(conversion_error)?,
+        logged_at,
+        updated_at: updated_at
+            .map(|value| codec::instant_from_db(&value))
+            .transpose()
+            .map_err(conversion_error)?
+            .unwrap_or(logged_at),
+        difficulty: difficulty
+            .map(|value| {
+                u8::try_from(value)
+                    .ok()
+                    .and_then(HabitDifficulty::from_value)
+                    .ok_or_else(|| invalid_data(format!("habit difficulty out of range: {value}")))
+            })
+            .transpose()?,
+        skip_reason: row.get(11)?,
+        timezone_offset_minutes: row
+            .get::<_, Option<i64>>(12)?
+            .map(|value| {
+                i32::try_from(value)
+                    .map_err(|_| invalid_data(format!("timezone offset out of range: {value}")))
+            })
+            .transpose()?,
+        events: serde_json::from_str::<Vec<HabitEvent>>(&events_json).map_err(conversion_error)?,
     })
 }
 
@@ -45,15 +72,22 @@ impl HabitEntryRepository for SqliteHabitEntryRepository {
         self.db.with_connection(|conn| {
             conn.execute(
                 "INSERT INTO habit_entries
-                     (id, habit_id, entry_date, amount, target_snapshot, completed, note, logged_at, skipped)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                     (id, habit_id, entry_date, amount, target_snapshot, completed, note, logged_at,
+                      skipped, updated_at, difficulty, skip_reason, timezone_offset_minutes,
+                      events_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT(habit_id, entry_date) DO UPDATE SET
                      amount = excluded.amount,
                      target_snapshot = excluded.target_snapshot,
                      completed = excluded.completed,
                      note = excluded.note,
                      logged_at = excluded.logged_at,
-                     skipped = excluded.skipped",
+                     skipped = excluded.skipped,
+                     updated_at = excluded.updated_at,
+                     difficulty = excluded.difficulty,
+                     skip_reason = excluded.skip_reason,
+                     timezone_offset_minutes = excluded.timezone_offset_minutes,
+                     events_json = excluded.events_json",
                 params![
                     entry.id.to_string(),
                     entry.habit_id.to_string(),
@@ -64,6 +98,11 @@ impl HabitEntryRepository for SqliteHabitEntryRepository {
                     entry.note,
                     codec::instant_to_db(entry.logged_at),
                     i64::from(entry.skipped),
+                    codec::instant_to_db(entry.updated_at),
+                    entry.difficulty.map(|value| i64::from(value.value())),
+                    entry.skip_reason,
+                    entry.timezone_offset_minutes.map(i64::from),
+                    serde_json::to_string(&entry.events).map_err(crate::error::data_error)?,
                 ],
             )
             .map_err(map_sqlite_error)?;

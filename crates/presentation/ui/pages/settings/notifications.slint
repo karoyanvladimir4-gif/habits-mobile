@@ -1,7 +1,7 @@
 import { Theme } from "../../theme.slint";
 import { AppState } from "../../state.slint";
 import { Actions } from "../../actions.slint";
-import { ActionButton, Card, Chip, FieldLabel, TextField, Toggle } from "../../components.slint";
+import { ActionButton, Card, Chip, FieldLabel, TextField, Toggle, WideButton } from "../../components.slint";
 import { CardHeading, CardHint, SectionReset, SectionTop, SegChips, ToggleRow } from "common.slint";
 
 export component NotificationsSection inherits VerticalLayout {
@@ -19,9 +19,34 @@ export component NotificationsSection inherits VerticalLayout {
         spacing: 4px;
         ToggleRow {
             title: "Уведомления включены";
-            hint: "Общий выключатель для всех напоминаний. Выключение не сбрасывает ваши настройки категорий.";
+            hint: "Общий выключатель для всех напоминаний. Выключение не сбрасывает ваши настройки категорий. На Android 13+ при первом включении система запросит разрешение.";
             checked: AppState.settings-notifications;
             toggled => { Actions.toggle-notifications(); }
+        }
+        WideButton {
+            horizontal-stretch: 1;
+            label: "Системные настройки уведомлений";
+            kind: 1;
+            compact: true;
+            clicked => { Actions.open-notification-settings(); }
+        }
+        ToggleRow {
+            title: "Тихие часы";
+            hint: "Не напоминать с 23:00 до 07:00 — ночные уведомления не разбудят.";
+            checked: AppState.settings-quiet-hours;
+            toggled => { Actions.toggle-quiet-hours(); }
+        }
+        ToggleRow {
+            title: "Тёплые тексты напоминаний";
+            hint: "Разные дружелюбные формулировки и ваша личная причина «зачем» в тексте.";
+            checked: AppState.settings-warm-texts;
+            toggled => { Actions.toggle-warm-texts(); }
+        }
+        ToggleRow {
+            title: "Скрывать содержимое на экране блокировки";
+            hint: "В уведомлении не будет названия привычки и личных записей.";
+            checked: AppState.settings-hide-lock-content;
+            toggled => { Actions.toggle-hide-lock-content(); }
         }
     }
 

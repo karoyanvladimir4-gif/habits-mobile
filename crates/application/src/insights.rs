@@ -7,7 +7,7 @@ use chrono::{Datelike as _, NaiveDate, Timelike as _};
 use habits_analytics::achievements::{
     Achievement, AchievementInputs, achievements, longest_day_streak,
 };
-use habits_analytics::correlation::pearson_pairs;
+use habits_analytics::correlation::{MIN_CORRELATION_PAIRS, correlation_confidence, pearson_pairs};
 use habits_analytics::habit_stats::{HabitStats, habit_stats as compute_habit_stats};
 use habits_analytics::productivity::{ProductivityScore, ProductivityWeights};
 use habits_analytics::recommendations::{Recommendation, RecommendationContext, recommendations};
@@ -123,6 +123,19 @@ pub struct InsightsOverview {
     /// Habits missed most regularly in the period (completion rate below 70%).
     #[serde(default)]
     pub missed_habits: Vec<MissedHabit>,
+    /// Number of paired days behind the sleep/productivity correlation.
+    #[serde(default)]
+    pub sleep_productivity_pairs: u32,
+    /// Number of paired days behind the mood/productivity correlation.
+    #[serde(default)]
+    pub mood_productivity_pairs: u32,
+    /// Confidence wording for the sleep correlation sample.
+    #[serde(default)]
+    pub sleep_correlation_confidence: String,
+    /// Three short plain-language answers at the top of the analytics screen:
+    /// what got better, what got worse, what to do next.
+    #[serde(default)]
+    pub key_findings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -189,6 +202,11 @@ impl InsightsService {
         let mut slot_total = 0_u32;
         for entry in self.reads.habit_entries.list_between(range)? {
             if !entry.completed || entry.skipped {
+                continue;
+            }
+            // Backdated marks would distort "best time of day": only count
+            // entries logged on the same local calendar day they belong to.
+            if entry.logged_at.with_timezone(&chrono::Local).date_naive() != entry.date {
                 continue;
             }
             let hour = entry.logged_at.with_timezone(&chrono::Local).hour();
@@ -344,12 +362,18 @@ impl InsightsService {
             })
             .collect();
         let sleep_productivity_correlation = pearson_pairs(&sleep_productivity_pairs);
+        let sleep_productivity_pairs_count =
+            u32::try_from(sleep_productivity_pairs.len()).unwrap_or(u32::MAX);
+        let sleep_correlation_confidence = correlation_confidence(sleep_productivity_pairs.len())
+            .label_ru()
+            .to_owned();
 
         let mood_pairs: Vec<(f64, f64)> = daily
             .iter()
             .filter(|day| day.has_data)
             .filter_map(|day| day.mood.map(|mood| (f64::from(mood), day.score)))
             .collect();
+        let mood_productivity_pairs_count = u32::try_from(mood_pairs.len()).unwrap_or(u32::MAX);
         let mood_productivity_correlation = pearson_pairs(&mood_pairs);
 
         let mut weekday_scores: [Vec<f64>; 7] = std::array::from_fn(|_| Vec::new());
@@ -400,6 +424,46 @@ impl InsightsService {
         let completed_entries = stats.iter().map(|stat| stat.completed).sum();
         let expected_entries = stats.iter().map(|stat| stat.expected_completions).sum();
 
+        // Three plain-language answers for the top of the analytics screen.
+        let mut key_findings: Vec<String> = Vec::new();
+        let mut by_rate = stats.clone();
+        by_rate.sort_by(|a, b| b.completion_rate.total_cmp(&a.completion_rate));
+        if let Some(best) = by_rate
+            .first()
+            .filter(|item| item.completed > 0 && item.completion_rate >= 0.7)
+        {
+            key_findings.push(format!(
+                "Лучше всего идёт «{}»: {}% выполнения.",
+                best.habit_name,
+                (best.completion_rate * 100.0).round()
+            ));
+        }
+        if let Some(missed) = missed_habits.first() {
+            key_findings.push(format!(
+                "Хуже всего с «{}»: пропущено примерно {} раз за период.",
+                missed.name, missed.missed
+            ));
+        } else if let Some(worst) = by_rate
+            .last()
+            .filter(|item| item.expected_completions > 0.0 && item.completion_rate < 0.7)
+        {
+            key_findings.push(format!(
+                "Обратите внимание на «{}»: {}% выполнения.",
+                worst.habit_name,
+                (worst.completion_rate * 100.0).round()
+            ));
+        }
+        // Correlation wording is intentionally cautious and gated by sample size.
+        if sleep_productivity_pairs.len() >= MIN_CORRELATION_PAIRS
+            && let Some(r) = sleep_productivity_correlation
+        {
+            let direction = if r >= 0.0 { "выше" } else { "ниже" };
+            key_findings.push(format!(
+                "Связано в ваших данных: при более длинном сне продуктивность {direction} (r={r:.2}, дней: {}, {}).",
+                sleep_productivity_pairs.len(),
+                correlation_confidence(sleep_productivity_pairs.len()).label_ru()
+            ));
+        }
         let insights = recommendations(&RecommendationContext {
             active_habits,
             habit_stats: stats.clone(),
@@ -410,6 +474,41 @@ impl InsightsService {
             journal_days,
             period_days: u32::try_from(range.days()).unwrap_or(u32::MAX),
         });
+        if key_findings.len() < 3
+            && let Some(recommendation) = insights.first()
+        {
+            let text = match recommendation.code {
+                habits_analytics::recommendations::RecommendationCode::NoHabits => {
+                    "Создайте первую привычку и отметьте её сегодня."
+                }
+                habits_analytics::recommendations::RecommendationCode::ShortSleep => {
+                    "Попробуйте ложиться на 15–20 минут раньше."
+                }
+                habits_analytics::recommendations::RecommendationCode::Oversleeping => {
+                    "Проверьте, не слишком ли длинный сон для вашего режима."
+                }
+                habits_analytics::recommendations::RecommendationCode::IrregularSleep => {
+                    "Выберите постоянное время подъёма на неделю."
+                }
+                habits_analytics::recommendations::RecommendationCode::SleepProductivityLink => {
+                    "Берегите сон: в ваших данных он связан с продуктивностью."
+                }
+                habits_analytics::recommendations::RecommendationCode::LowHabitCompletion => {
+                    "Уменьшите цель одной привычки или включите минимальную версию."
+                }
+                habits_analytics::recommendations::RecommendationCode::HighWastedTime => {
+                    "Добавьте один короткий перерыв без ленты и уведомлений."
+                }
+                habits_analytics::recommendations::RecommendationCode::LowJournaling => {
+                    "Напишите одну строку в дневнике вечером."
+                }
+                habits_analytics::recommendations::RecommendationCode::KeepItUp => {
+                    "Продолжайте в том же темпе и отметьте выполненное."
+                }
+            };
+            key_findings.push(format!("Что сделать: {text}"));
+        }
+        key_findings.truncate(3);
 
         Ok(InsightsOverview {
             range,
@@ -439,7 +538,21 @@ impl InsightsService {
             year_activity,
             best_time_of_day,
             missed_habits,
+            sleep_productivity_pairs: sleep_productivity_pairs_count,
+            mood_productivity_pairs: mood_productivity_pairs_count,
+            sleep_correlation_confidence,
+            key_findings,
         })
+    }
+
+    /// Cautious wording for a correlation: correlation is not causation and
+    /// small samples are not shown as findings.
+    #[must_use]
+    pub fn describe_correlation(r: f64, pairs: usize) -> String {
+        format!(
+            "Связано в ваших данных (r={r:.2}, дней: {pairs}, {}). Это не диагноз и не доказательство причины.",
+            correlation_confidence(pairs).label_ru()
+        )
     }
 
     /// All-time milestone counters, independent of the selected period.

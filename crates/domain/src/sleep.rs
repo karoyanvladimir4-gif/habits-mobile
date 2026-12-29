@@ -132,7 +132,10 @@ impl SleepRecord {
                     max: 40,
                 });
             }
-            if !clean.iter().any(|item| item.eq_ignore_ascii_case(factor)) {
+            if !clean
+                .iter()
+                .any(|item| item.to_lowercase() == factor.to_lowercase())
+            {
                 clean.push(factor.to_owned());
             }
         }
@@ -293,5 +296,47 @@ mod tests {
         let sleep = record(23, 7);
         assert_eq!(sleep.bedtime_minutes(), 23 * 60 + 30);
         assert_eq!(sleep.wake_minutes(), 7 * 60);
+    }
+
+    #[test]
+    fn extended_context_affects_actual_sleep_and_efficiency() {
+        let mut sleep = record(23, 7);
+        assert_eq!(sleep.actual_sleep_minutes(), 7 * 60 + 30);
+        sleep
+            .set_context(20, 2, 30, &["Кофе".into(), "кофе".into(), "Экран".into()])
+            .unwrap();
+        assert_eq!(sleep.factors, vec!["Кофе", "Экран"]);
+        assert_eq!(sleep.actual_sleep_minutes(), 7 * 60 + 30 - 20 - 30);
+        assert!(sleep.efficiency_percent() < 100.0);
+        assert!(sleep.set_context(601, 0, 0, &[]).is_err());
+        assert!(sleep.set_context(0, 51, 0, &[]).is_err());
+        let too_many: Vec<String> = (0..11).map(|i| format!("f{i}")).collect();
+        assert!(sleep.set_context(0, 0, 0, &too_many).is_err());
+    }
+
+    #[test]
+    fn overlapping_windows_are_detected() {
+        let first = record(23, 7);
+        let date = NaiveDate::from_ymd_opt(2026, 2, 2).unwrap();
+        let nap = SleepRecord::new(
+            date,
+            SleepKind::Nap,
+            offset(3).with_ymd_and_hms(2026, 2, 2, 6, 30, 0).unwrap(),
+            offset(3).with_ymd_and_hms(2026, 2, 2, 7, 30, 0).unwrap(),
+            Rating::new(3).unwrap(),
+            "",
+        )
+        .unwrap();
+        assert!(first.overlaps(&nap));
+        let afternoon = SleepRecord::new(
+            date,
+            SleepKind::Nap,
+            offset(3).with_ymd_and_hms(2026, 2, 2, 14, 0, 0).unwrap(),
+            offset(3).with_ymd_and_hms(2026, 2, 2, 15, 0, 0).unwrap(),
+            Rating::new(3).unwrap(),
+            "",
+        )
+        .unwrap();
+        assert!(!first.overlaps(&afternoon));
     }
 }

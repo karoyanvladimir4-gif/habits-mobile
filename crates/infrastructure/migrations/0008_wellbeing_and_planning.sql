@@ -13,6 +13,8 @@ ALTER TABLE habits ADD COLUMN motivation TEXT NOT NULL DEFAULT '';
 ALTER TABLE habits ADD COLUMN cue TEXT NOT NULL DEFAULT '';
 ALTER TABLE habits ADD COLUMN if_then TEXT NOT NULL DEFAULT '';
 ALTER TABLE habits ADD COLUMN reminders_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE habits ADD COLUMN updated_at TEXT;
+UPDATE habits SET updated_at = created_at WHERE updated_at IS NULL;
 
 -- ---- habit entries --------------------------------------------------------
 ALTER TABLE habit_entries ADD COLUMN updated_at TEXT;

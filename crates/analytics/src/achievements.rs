@@ -49,6 +49,56 @@ pub struct Achievement {
     pub target: u32,
 }
 
+/// Medal level of an achievement: bronze at the base target, silver at 2×,
+/// gold at 3×. Levels never decrease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AchievementTier {
+    None,
+    Bronze,
+    Silver,
+    Gold,
+}
+
+impl AchievementTier {
+    #[must_use]
+    pub const fn label_ru(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Bronze => "Бронза",
+            Self::Silver => "Серебро",
+            Self::Gold => "Золото",
+        }
+    }
+}
+
+/// Current tier and progress toward the next tier (`0.0..=1.0`).
+#[must_use]
+pub fn achievement_tier(current: u32, target: u32) -> (AchievementTier, f64) {
+    let target = target.max(1);
+    let tier = if current >= target.saturating_mul(3) {
+        AchievementTier::Gold
+    } else if current >= target.saturating_mul(2) {
+        AchievementTier::Silver
+    } else if current >= target {
+        AchievementTier::Bronze
+    } else {
+        AchievementTier::None
+    };
+    let (floor, ceiling) = match tier {
+        AchievementTier::None => (0, target),
+        AchievementTier::Bronze => (target, target.saturating_mul(2)),
+        AchievementTier::Silver => (target.saturating_mul(2), target.saturating_mul(3)),
+        AchievementTier::Gold => (target.saturating_mul(3), target.saturating_mul(3)),
+    };
+    let progress = if ceiling <= floor {
+        1.0
+    } else {
+        ((f64::from(current.saturating_sub(floor))) / f64::from(ceiling - floor)).clamp(0.0, 1.0)
+    };
+    (tier, progress)
+}
+
 /// Aggregated inputs computed by the insights service.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AchievementInputs {
@@ -173,6 +223,18 @@ mod tests {
             .find(|item| item.code == AchievementCode::Useful10Hours)
             .unwrap();
         assert_eq!((useful.current, useful.target), (599, 600));
+    }
+
+    #[test]
+    fn achievement_tiers_grow_from_bronze_to_gold() {
+        assert_eq!(achievement_tier(9, 10).0, AchievementTier::None);
+        assert_eq!(achievement_tier(10, 10).0, AchievementTier::Bronze);
+        assert_eq!(achievement_tier(20, 10).0, AchievementTier::Silver);
+        assert_eq!(achievement_tier(30, 10).0, AchievementTier::Gold);
+        let (tier, progress) = achievement_tier(15, 10);
+        assert_eq!(tier, AchievementTier::Bronze);
+        assert!((progress - 0.5).abs() < 1e-9);
+        assert_eq!(AchievementTier::Gold.label_ru(), "Золото");
     }
 
     #[test]

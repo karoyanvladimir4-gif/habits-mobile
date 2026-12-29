@@ -118,4 +118,17 @@ impl NotificationRepository for SqliteNotificationRepository {
             Ok(changed)
         })
     }
+
+    fn count_since(&self, since: DateTime<Utc>) -> RepoResult<u32> {
+        self.db.with_connection(|conn| {
+            let count: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM notifications WHERE due_at >= ?1",
+                    params![codec::instant_to_db(since)],
+                    |row| row.get(0),
+                )
+                .map_err(map_sqlite_error)?;
+            Ok(u32::try_from(count).unwrap_or(u32::MAX))
+        })
+    }
 }

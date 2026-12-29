@@ -16,7 +16,9 @@ pub mod summary;
 pub mod time_distribution;
 pub mod trend;
 
-pub use achievements::{Achievement, AchievementCode, AchievementInputs};
+pub use achievements::{
+    Achievement, AchievementCode, AchievementInputs, AchievementTier, achievement_tier,
+};
 pub use effectiveness::{
     EffectivenessBand, EffectivenessInputs, EffectivenessScore, EffectivenessWeights,
     effectiveness_score,

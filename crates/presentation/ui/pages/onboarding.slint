@@ -119,6 +119,65 @@ export component OnboardingPage inherits Rectangle {
                             wrap: word-wrap;
                         }
                     }
+                    Text {
+                        text: "Язык";
+                        color: Theme.muted;
+                        font-size: 12px * Theme.font-scale;
+                        font-weight: 700;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Chip {
+                            label: "Русский";
+                            selected: AppState.settings-language == 0;
+                            clicked => { Actions.set-language(0); }
+                        }
+                        Chip {
+                            label: "Հայերեն";
+                            selected: AppState.settings-language == 1;
+                            clicked => { Actions.set-language(1); }
+                        }
+                        Chip {
+                            label: "English";
+                            selected: AppState.settings-language == 2;
+                            clicked => { Actions.set-language(2); }
+                        }
+                    }
+                    Text {
+                        text: "Что хотите улучшить? Подберём стартовые привычки.";
+                        color: Theme.ink;
+                        font-size: 13px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    FlexboxLayout {
+                        spacing: 6px;
+                        Chip {
+                            label: "Учёба";
+                            selected: AppState.onboarding-goal == "study";
+                            clicked => { Actions.set-onboarding-goal("study"); }
+                        }
+                        Chip {
+                            label: "Работа";
+                            selected: AppState.onboarding-goal == "work";
+                            clicked => { Actions.set-onboarding-goal("work"); }
+                        }
+                        Chip {
+                            label: "Здоровье";
+                            selected: AppState.onboarding-goal == "health";
+                            clicked => { Actions.set-onboarding-goal("health"); }
+                        }
+                        Chip {
+                            label: "Сон";
+                            selected: AppState.onboarding-goal == "sleep";
+                            clicked => { Actions.set-onboarding-goal("sleep"); }
+                        }
+                        Chip {
+                            label: "Спокойствие";
+                            selected: AppState.onboarding-goal == "calm";
+                            clicked => { Actions.set-onboarding-goal("calm"); }
+                        }
+                    }
                     HorizontalLayout {
                         spacing: 8px;
                         WideButton {

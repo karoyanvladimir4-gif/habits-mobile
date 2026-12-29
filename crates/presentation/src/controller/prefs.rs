@@ -876,6 +876,21 @@ impl AppController {
         );
         state.set_settings_pin_general(settings.pinned_sections.iter().any(|id| id == "general"));
         state.set_settings_advanced(settings.settings_advanced);
+        state.set_settings_simple_mode(settings.simple_mode);
+        state.set_settings_amoled(settings.amoled);
+        state.set_settings_high_contrast(settings.high_contrast);
+        state.set_settings_timer_auto_break(settings.timer_auto_start_break);
+        state.set_settings_timer_auto_work(settings.timer_auto_start_work);
+        state.set_settings_quiet_hours(settings.notifications.quiet_hours_enabled);
+        state.set_settings_warm_texts(settings.notifications.warm_texts);
+        state.set_settings_hide_lock_content(settings.notifications.hide_content_on_lock_screen);
+        state.set_settings_journal_focus(settings.journal_settings.focus_mode);
+        state.set_settings_journal_mood_chips(settings.journal_settings.mood_chips);
+        state.set_settings_privacy_recents(settings.privacy_protect_recents);
+        state.set_settings_evening_ritual(settings.sleep.evening_ritual);
+        state.set_settings_haptics(settings.haptics);
+        state.set_settings_sounds(settings.sounds);
+        state.set_settings_day_start(i32::from(settings.day_start_hour));
 
         // ---- general formats & time zone ---------------------------------
         state.set_settings_time_format(match settings.time_format {

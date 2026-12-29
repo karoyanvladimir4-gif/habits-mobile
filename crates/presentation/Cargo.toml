@@ -43,6 +43,7 @@ slint = { version = "1.19", default-features = false, features = [
     "compat-1-2",
     "backend-android-activity-06",
 ] }
+jni = "0.21"
 
 # Desktop build: the same mobile UI runs in a phone-sized window as
 # `habits-mobile-preview`, which is handy for development and UI checks.
@@ -58,6 +59,7 @@ package = "com.habits.mobile"
 apk_name = "habits-mobile"
 build_targets = ["aarch64-linux-android"]
 resources = "android/res"
+java_sources = "android/java"
 manifest_override = "android/AndroidManifest.xml"
 use_aapt2 = true
 

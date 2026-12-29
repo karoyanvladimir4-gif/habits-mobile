@@ -1,5 +1,6 @@
 //! Sleep aggregates, including circular statistics for bedtime consistency.
 
+use chrono::{Days, NaiveDate};
 use habits_domain::sleep::{SleepKind, SleepRecord};
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +23,18 @@ pub struct SleepStats {
     pub wake_stddev_minutes: Option<f64>,
     /// `0..=100`: higher when bed and wake times are stable.
     pub consistency_score: Option<f64>,
+    /// Time actually asleep (duration minus latency and awakenings).
+    #[serde(default)]
+    pub average_actual_duration_minutes: Option<f64>,
+    /// Average sleep efficiency (`actual / time in bed * 100`).
+    #[serde(default)]
+    pub average_efficiency_percent: Option<f64>,
+    /// Average time to fall asleep, in minutes.
+    #[serde(default)]
+    pub average_latency_minutes: Option<f64>,
+    /// Total recorded awakenings over all nights.
+    #[serde(default)]
+    pub total_awakenings: u32,
 }
 
 /// Aggregates night records. Naps are counted but excluded from averages.
@@ -62,6 +75,20 @@ pub fn sleep_stats(records: &[SleepRecord]) -> SleepStats {
         _ => None,
     };
 
+    let actual: Vec<f64> = nights
+        .iter()
+        .map(|record| f64::from(record.actual_sleep_minutes()))
+        .collect();
+    let efficiency: Vec<f64> = nights
+        .iter()
+        .map(|record| record.efficiency_percent())
+        .collect();
+    let latency: Vec<f64> = nights
+        .iter()
+        .filter(|record| record.latency_minutes > 0)
+        .map(|record| f64::from(record.latency_minutes))
+        .collect();
+
     SleepStats {
         nights: u32::try_from(nights.len()).unwrap_or(u32::MAX),
         naps: u32::try_from(naps).unwrap_or(u32::MAX),
@@ -73,7 +100,98 @@ pub fn sleep_stats(records: &[SleepRecord]) -> SleepStats {
         wake_mean_minutes: wake_mean,
         wake_stddev_minutes: wake_std,
         consistency_score: consistency,
+        average_actual_duration_minutes: mean(&actual),
+        average_efficiency_percent: mean(&efficiency),
+        average_latency_minutes: mean(&latency),
+        total_awakenings: nights
+            .iter()
+            .map(|record| u32::from(record.awakenings))
+            .sum(),
     }
+}
+
+/// Rolling sleep balance over the last `days` days ending at `end`:
+/// `positive` means debt (slept less than the goal), `negative` means surplus.
+/// Returns `None` when there are no night records in the window.
+#[must_use]
+pub fn rolling_sleep_debt(
+    records: &[SleepRecord],
+    end: NaiveDate,
+    days: u32,
+    goal_minutes: u32,
+) -> Option<i64> {
+    let days = days.clamp(1, 365);
+    let start = end.checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))?;
+    let nights: Vec<&SleepRecord> = records
+        .iter()
+        .filter(|record| {
+            record.kind == SleepKind::Night && record.date >= start && record.date <= end
+        })
+        .collect();
+    if nights.is_empty() {
+        return None;
+    }
+    let slept: i64 = nights
+        .iter()
+        .map(|record| i64::from(record.duration_minutes()))
+        .sum();
+    let goal = i64::from(goal_minutes) * i64::from(days);
+    Some(goal - slept)
+}
+
+/// Human wording for regularity instead of a bare standard deviation:
+/// "Обычно ± 40 мин" is easier to interpret than "σ = 40".
+#[must_use]
+pub fn regularity_phrase(stddev_minutes: f64) -> String {
+    let rounded = stddev_minutes.round().max(0.0) as u32;
+    let prefix = if rounded <= 15 {
+        "Очень стабильно"
+    } else if rounded <= 45 {
+        "Обычно"
+    } else if rounded <= 90 {
+        "Заметный разброс"
+    } else {
+        "Нерегулярно"
+    };
+    format!("{prefix} ± {rounded} мин")
+}
+
+/// Suggest a gentle schedule shift: move bedtime/wake by at most `step`
+/// minutes per few days. `current_gap_minutes` is how far the desired time is.
+#[must_use]
+pub fn gradual_shift_plan(
+    current_bed_minutes: u32,
+    target_bed_minutes: u32,
+    step_minutes: u32,
+    days_per_step: u32,
+) -> Vec<(u32, u32)> {
+    let step = step_minutes.max(5);
+    let interval = days_per_step.max(1);
+    let mut plan = Vec::new();
+    let mut day = 0_u32;
+    let mut current = current_bed_minutes;
+    while current != target_bed_minutes && plan.len() < 60 {
+        let diff = i64::from(target_bed_minutes) - i64::from(current);
+        // Compare on a 24h circle to pick the shortest direction.
+        let circular = if diff > 720 {
+            diff - 1440
+        } else if diff < -720 {
+            diff + 1440
+        } else {
+            diff
+        };
+        let move_by = if circular.abs() < i64::from(step) {
+            circular
+        } else if circular > 0 {
+            i64::from(step)
+        } else {
+            -i64::from(step)
+        };
+        current = (i64::from(current) + move_by).rem_euclid(1440) as u32;
+        day = day.saturating_add(interval);
+        plan.push((day, current));
+    }
+    plan
 }
 
 /// Standard deviation of sleep durations, a simple regularity indicator.
@@ -161,5 +279,62 @@ mod tests {
         assert_eq!(stats.nights, 0);
         assert!(stats.average_duration_minutes.is_none());
         assert!(stats.consistency_score.is_none());
+    }
+
+    #[test]
+    fn extended_stats_include_actual_sleep_efficiency_and_latency() {
+        let mut night = record(2, 23, 7, SleepKind::Night);
+        night.set_context(20, 1, 30, &["кофе".into()]).unwrap();
+        let stats = sleep_stats(&[night]);
+        assert!((stats.average_actual_duration_minutes.unwrap() - (480.0 - 50.0)).abs() < 1e-9);
+        assert!(stats.average_efficiency_percent.unwrap() < 100.0);
+        assert!((stats.average_latency_minutes.unwrap() - 20.0).abs() < 1e-9);
+        assert_eq!(stats.total_awakenings, 1);
+    }
+
+    #[test]
+    fn rolling_debt_uses_the_requested_window_and_handles_empty_days() {
+        let records = vec![
+            record(2, 23, 7, SleepKind::Night),
+            record(3, 23, 7, SleepKind::Night),
+        ];
+        // Two nights of 8h with a 9h goal over 14 days = 14*9 - 16 = 110h debt.
+        let debt = rolling_sleep_debt(
+            &records,
+            NaiveDate::from_ymd_opt(2026, 2, 3).unwrap(),
+            14,
+            9 * 60,
+        )
+        .unwrap();
+        assert_eq!(debt, 110 * 60);
+        let smaller_goal = rolling_sleep_debt(
+            &records,
+            NaiveDate::from_ymd_opt(2026, 2, 3).unwrap(),
+            14,
+            7 * 60,
+        )
+        .unwrap();
+        // 14*7h goal - 16h slept = 82h debt (missing nights count as gaps).
+        assert_eq!(smaller_goal, 82 * 60);
+        assert!(
+            rolling_sleep_debt(&[], NaiveDate::from_ymd_opt(2026, 2, 3).unwrap(), 14, 480)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn regularity_phrase_and_shift_plan_are_human_friendly() {
+        assert!(regularity_phrase(10.0).starts_with("Очень стабильно"));
+        assert!(regularity_phrase(40.0).starts_with("Обычно"));
+        assert!(regularity_phrase(120.0).starts_with("Нерегулярно"));
+        // Moving bedtime 60 minutes earlier in 15-minute steps takes four steps.
+        let plan = gradual_shift_plan(23 * 60, 22 * 60, 15, 3);
+        assert_eq!(plan.len(), 4);
+        assert_eq!(plan.last().unwrap().1, 22 * 60);
+        assert_eq!(plan[0].0, 3);
+        // Crossing midnight chooses the short direction.
+        let later = gradual_shift_plan(23 * 60 + 30, 30, 30, 1);
+        assert_eq!(later.len(), 2);
+        assert_eq!(later.last().unwrap().1, 30);
     }
 }

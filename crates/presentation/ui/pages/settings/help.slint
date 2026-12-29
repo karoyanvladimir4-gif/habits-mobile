@@ -35,6 +35,61 @@ export component HelpSection inherits VerticalLayout {
     Card {
         spacing: 8px;
         Text {
+            text: "Частые вопросы";
+            color: Theme.ink;
+            font-size: 14px * Theme.font-scale;
+            font-weight: 700;
+        }
+        Text {
+            text: "Почему серия не сбросилась? Серия сохраняется, если день пропущен по уважительной причине, стоит пауза, глобальная пауза или использована заморозка. Минимальная версия продлевает серию, но не считается полным выполнением.";
+            color: Theme.ink;
+            font-size: 12px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        Text {
+            text: "Где хранятся данные? Только в приватной папке приложения на этом устройстве. Аккаунта, рекламы и сети нет. Удаление приложения стирает данные, поэтому делайте зашифрованную копию .hbk и экспорт JSON.";
+            color: Theme.ink;
+            font-size: 12px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        Text {
+            text: "Когда приходят напоминания? Локально, пока приложение открыто, с учётом тихих часов, дневного лимита и дней недели. Тихие часы и тёплые тексты настраиваются в разделе «Уведомления».";
+            color: Theme.ink;
+            font-size: 12px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        Text {
+            text: "Как перенести на новый телефон? Создайте зашифрованную копию .hbk, перенесите файл и восстановите его на новом устройстве. Копии и экспорт лежат в видимой папке приложения.";
+            color: Theme.ink;
+            font-size: 12px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+    }
+
+    Card {
+        spacing: 8px;
+        Text {
+            text: "Приватность";
+            color: Theme.ink;
+            font-size: 14px * Theme.font-scale;
+            font-weight: 700;
+        }
+        Text {
+            text: "Приложение офлайн: в манифесте нет разрешения INTERNET, нет телеметрии и аккаунтов. Ваши привычки, сон, время и дневник не покидают устройство. Экспорт и копии создаются только по вашей команде. Отчёт о сбое сохраняется локально и никуда не отправляется автоматически.";
+            color: Theme.muted;
+            font-size: 12px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+    }
+
+    Card {
+        spacing: 8px;
+        Text {
             text: "Сброс всех настроек";
             color: Theme.ink;
             font-size: 14px * Theme.font-scale;

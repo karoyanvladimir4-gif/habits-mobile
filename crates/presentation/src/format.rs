@@ -287,6 +287,26 @@ pub fn schedule_ru(schedule: &HabitSchedule) -> String {
                 format!("Числа месяца: {}", list.join(", "))
             }
         }
+        HabitSchedule::TimesPerMonth { times } => {
+            let word = if (2_u8..=4).contains(times) {
+                "раза"
+            } else {
+                "раз"
+            };
+            format!("{times} {word} в месяц")
+        }
+        HabitSchedule::NthWeekdayOfMonth { ordinal, weekday } => {
+            let ordinal = match *ordinal {
+                -1 => "последний".to_owned(),
+                1 => "первый".to_owned(),
+                2 => "второй".to_owned(),
+                3 => "третий".to_owned(),
+                4 => "четвёртый".to_owned(),
+                5 => "пятый".to_owned(),
+                other => other.to_string(),
+            };
+            format!("{ordinal} {} месяца", WEEKDAYS_SHORT[weekday.index()])
+        }
     }
 }
 
@@ -332,6 +352,7 @@ pub fn streak_ru(value: u32, unit: StreakUnit) -> String {
     match unit {
         StreakUnit::Days => format!("{value} дн."),
         StreakUnit::Weeks => format!("{value} нед."),
+        StreakUnit::Months => format!("{value} мес."),
     }
 }
 

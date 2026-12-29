@@ -600,6 +600,10 @@ impl AppController {
             quality,
             note,
             slot,
+            latency_minutes: 0,
+            awakenings: 0,
+            awakening_minutes: 0,
+            factors: Vec::new(),
         };
         match self.services.sleep.log_sleep(&command) {
             Ok(_) => {

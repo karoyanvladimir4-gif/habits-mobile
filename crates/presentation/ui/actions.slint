@@ -69,6 +69,7 @@ export global Actions {
     callback set-habit-color(int);
     callback select-habit-routine(int);
     callback toggle-habit-negative();
+    callback toggle-habit-at-most();
     callback cycle-habit-next();
     callback discard-habit-draft();
     callback preview-habit-schedule();
@@ -196,6 +197,7 @@ export global Actions {
     callback toggle-onboarding-template(int);
     callback onboarding-finish();
     callback onboarding-skip();
+    callback set-onboarding-goal(string);
 
     // ---- personalization: home screen ------------------------------------
     callback toggle-home-preview();
@@ -264,4 +266,24 @@ export global Actions {
     callback set-habit-tracking-kind(int);
     callback open-notifications-category();
     callback system-theme-changed(bool);
+
+    // ---- 0.5 additions ----------------------------------------------------
+    callback toggle-simple-mode();
+    callback toggle-amoled();
+    callback toggle-high-contrast();
+    callback toggle-timer-auto-break();
+    callback toggle-timer-auto-work();
+    callback toggle-quiet-hours();
+    callback toggle-warm-texts();
+    callback toggle-hide-lock-content();
+    callback toggle-journal-focus();
+    callback toggle-journal-mood-chips();
+    callback toggle-privacy-recents();
+    callback toggle-evening-ritual();
+    callback toggle-haptics();
+    callback toggle-sounds();
+    callback set-day-start(int);
+    callback wipe-all-data();
+    callback share-latest-export();
+    callback open-notification-settings();
 }

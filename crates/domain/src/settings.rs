@@ -7,8 +7,30 @@ use serde_json::Value;
 
 use crate::days::DayOfWeek;
 use crate::error::DomainError;
+use crate::ids::HabitId;
 use crate::palette::is_hex_color;
 use crate::time_entry::TimeCategory;
+
+/// Phase of a Pomodoro timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimerPhase {
+    #[default]
+    Work,
+    Break,
+    LongBreak,
+}
+
+impl TimerPhase {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Work => "work",
+            Self::Break => "break",
+            Self::LongBreak => "long_break",
+        }
+    }
+}
 
 /// A running activity timer persisted inside settings so it survives restarts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +46,18 @@ pub struct ActiveTimer {
     /// Pomodoro mode: a 25-minute countdown instead of a stopwatch.
     #[serde(default)]
     pub pomodoro: bool,
+    /// Habit this timer belongs to; completing the focus session completes it.
+    #[serde(default)]
+    pub habit_id: Option<HabitId>,
+    /// Current Pomodoro phase (work, short break, long break).
+    #[serde(default)]
+    pub phase: TimerPhase,
+    /// Number of completed work phases in the current cycle.
+    #[serde(default)]
+    pub cycle: u16,
+    /// Optional project for the logged time entry.
+    #[serde(default)]
+    pub project: String,
 }
 
 /// Interface language: Russian (default), Armenian or English.
@@ -267,6 +301,34 @@ pub struct NotificationSettings {
     pub weekly_report: NotificationRule,
     #[serde(default = "default_progress_rule")]
     pub progress_update: NotificationRule,
+    /// Silence every reminder inside the quiet window.
+    #[serde(default)]
+    pub quiet_hours_enabled: bool,
+    #[serde(default = "default_quiet_start")]
+    pub quiet_start: Option<NaiveTime>,
+    #[serde(default = "default_quiet_end")]
+    pub quiet_end: Option<NaiveTime>,
+    /// Maximum reminders delivered per calendar day (`0` = unlimited).
+    #[serde(default = "default_max_notifications_per_day")]
+    pub max_per_day: u32,
+    /// Hide habit names and diary excerpts from the lock screen.
+    #[serde(default)]
+    pub hide_content_on_lock_screen: bool,
+    /// Varied, friendly wording of reminders instead of one fixed phrase.
+    #[serde(default = "default_true")]
+    pub warm_texts: bool,
+}
+
+fn default_quiet_start() -> Option<NaiveTime> {
+    time_of(23, 0)
+}
+
+fn default_quiet_end() -> Option<NaiveTime> {
+    time_of(7, 0)
+}
+
+const fn default_max_notifications_per_day() -> u32 {
+    10
 }
 
 /// Number of notification categories (index order used by the UI).
@@ -346,8 +408,135 @@ impl Default for NotificationSettings {
             goal_reached: default_goal_rule(),
             weekly_report: default_weekly_report_rule(),
             progress_update: default_progress_rule(),
+            quiet_hours_enabled: false,
+            quiet_start: default_quiet_start(),
+            quiet_end: default_quiet_end(),
+            max_per_day: default_max_notifications_per_day(),
+            hide_content_on_lock_screen: false,
+            warm_texts: true,
         }
     }
+}
+
+impl NotificationSettings {
+    /// Whether `time` falls inside the enabled quiet window. Supports windows
+    /// crossing midnight (e.g. 23:00–07:00).
+    #[must_use]
+    pub fn is_quiet_at(&self, time: NaiveTime) -> bool {
+        if !self.quiet_hours_enabled {
+            return false;
+        }
+        let (Some(start), Some(end)) = (self.quiet_start, self.quiet_end) else {
+            return false;
+        };
+        if start <= end {
+            time >= start && time < end
+        } else {
+            time >= start || time < end
+        }
+    }
+}
+
+/// A saved focus-timer preset (work / break in minutes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PomodoroPreset {
+    pub name: String,
+    pub work_minutes: u32,
+    pub break_minutes: u32,
+}
+
+impl Default for PomodoroPreset {
+    fn default() -> Self {
+        Self {
+            name: "25/5".to_owned(),
+            work_minutes: 25,
+            break_minutes: 5,
+        }
+    }
+}
+
+/// User-defined display names for the three time categories. Internal
+/// categories stay stable for statistics and exports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeCategoryLabels {
+    #[serde(default = "default_label_useful")]
+    pub useful: String,
+    #[serde(default = "default_label_neutral")]
+    pub neutral: String,
+    #[serde(default = "default_label_wasted")]
+    pub wasted: String,
+}
+
+fn default_label_useful() -> String {
+    "Фокус".to_owned()
+}
+
+fn default_label_neutral() -> String {
+    "Быт".to_owned()
+}
+
+fn default_label_wasted() -> String {
+    "Отвлечения".to_owned()
+}
+
+impl Default for TimeCategoryLabels {
+    fn default() -> Self {
+        Self {
+            useful: default_label_useful(),
+            neutral: default_label_neutral(),
+            wasted: default_label_wasted(),
+        }
+    }
+}
+
+/// Per-category daily minute budgets (`0` = no budget).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TimeBudgetSettings {
+    #[serde(default)]
+    pub useful_daily_minutes: u32,
+    #[serde(default)]
+    pub neutral_daily_minutes: u32,
+    #[serde(default)]
+    pub wasted_daily_minutes: u32,
+}
+
+/// Diary editor preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JournalSettings {
+    /// Reserve the first line as a title and hide meta fields while writing.
+    #[serde(default)]
+    pub focus_mode: bool,
+    /// Show optional emotion chips under the mood rating.
+    #[serde(default = "default_true")]
+    pub mood_chips: bool,
+    /// Editor text scale in percent (`85..=150`).
+    #[serde(default = "default_journal_font_size")]
+    pub font_scale: u32,
+    /// User-defined prompt templates (in addition to built-ins).
+    #[serde(default)]
+    pub custom_prompts: Vec<String>,
+}
+
+fn default_journal_font_size() -> u32 {
+    100
+}
+
+impl Default for JournalSettings {
+    fn default() -> Self {
+        Self {
+            focus_mode: false,
+            mood_chips: true,
+            font_scale: default_journal_font_size(),
+            custom_prompts: Vec::new(),
+        }
+    }
+}
+
+/// A personal reward tied to a number of days ("30 days — buy a book").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RewardGoal {
+    pub title: String,
+    pub target_days: u32,
 }
 
 /// Sleep schedule and which sleep parameters are shown in the interface.
@@ -394,6 +583,29 @@ pub struct SleepSettings {
     /// Daily nap goal in minutes; `0` turns the nap goal off.
     #[serde(default)]
     pub nap_goal_minutes: u32,
+    /// Show time-to-fall-asleep and sleep efficiency.
+    #[serde(default = "default_true")]
+    pub show_latency: bool,
+    /// Show night awakenings and factors.
+    #[serde(default = "default_true")]
+    pub show_factors: bool,
+    /// Rolling window for sleep debt in days (`7..=30`).
+    #[serde(default = "default_rolling_debt_days")]
+    pub rolling_debt_days: u32,
+    /// Step of a gradual schedule-shift plan in minutes.
+    #[serde(default = "default_shift_step")]
+    pub shift_step_minutes: u32,
+    /// Show the evening ritual checklist on Today.
+    #[serde(default = "default_true")]
+    pub evening_ritual: bool,
+}
+
+const fn default_rolling_debt_days() -> u32 {
+    14
+}
+
+const fn default_shift_step() -> u32 {
+    15
 }
 
 fn default_sleep_bedtime() -> Option<NaiveTime> {
@@ -433,6 +645,11 @@ impl Default for SleepSettings {
             show_debt: true,
             show_goal: true,
             nap_goal_minutes: 0,
+            show_latency: true,
+            show_factors: true,
+            rolling_debt_days: default_rolling_debt_days(),
+            shift_step_minutes: default_shift_step(),
+            evening_ritual: true,
         }
     }
 }
@@ -795,6 +1012,121 @@ pub struct AppSettings {
     /// Fixed UTC offset in minutes; `None` means the device time zone.
     #[serde(default)]
     pub timezone_offset_minutes: Option<i32>,
+
+    // ---- 0.5 additions (all optional / backwards compatible) ---------------
+    /// Simple mode: only habits and Today are visible until the user opts in.
+    #[serde(default)]
+    pub simple_mode: bool,
+    /// Goal chosen during onboarding: `study`, `work`, `health`, `sleep`, `calm`.
+    #[serde(default)]
+    pub onboarding_goal: String,
+    /// Hour when the logical day starts (`0..=6`; e.g. 4 means 02:00 still
+    /// belongs to the previous day).
+    #[serde(default)]
+    pub day_start_hour: u8,
+    /// Global pause for every habit until this date (inclusive).
+    #[serde(default)]
+    pub global_pause_until: Option<NaiveDate>,
+    /// Hide app previews in the recent-apps switcher (`FLAG_SECURE` on Android).
+    #[serde(default = "default_true")]
+    pub privacy_protect_recents: bool,
+    /// Automatic streak freezes available per month (`0` disables them).
+    #[serde(default)]
+    pub streak_freezes_per_month: u8,
+    /// Minimum number of paired days before a correlation is shown.
+    #[serde(default = "default_correlation_min_pairs")]
+    pub correlation_min_pairs: u32,
+    /// Group Today's habit list by morning / day / evening.
+    #[serde(default)]
+    pub today_group_by_time: bool,
+    /// Keep a large running-timer bar above the navigation.
+    #[serde(default = "default_true")]
+    pub show_running_timer: bool,
+    /// Show one optional recommendation card on Today.
+    #[serde(default = "default_true")]
+    pub show_daily_tip: bool,
+    /// Short haptic feedback on marks and timer controls (Android).
+    #[serde(default = "default_true")]
+    pub haptics: bool,
+    /// Short completion/timer sounds; silent mode is always respected.
+    #[serde(default = "default_true")]
+    pub sounds: bool,
+    /// Show achievement levels / rewards section.
+    #[serde(default = "default_true")]
+    pub show_rewards: bool,
+    /// Personal rewards ("30 days — buy a book").
+    #[serde(default)]
+    pub rewards: Vec<RewardGoal>,
+
+    // ---- timer ------------------------------------------------------------
+    #[serde(default = "default_long_break")]
+    pub timer_long_break_minutes: u32,
+    #[serde(default = "default_cycles_before_long_break")]
+    pub timer_cycles_before_long_break: u8,
+    #[serde(default)]
+    pub timer_auto_start_break: bool,
+    #[serde(default)]
+    pub timer_auto_start_work: bool,
+    #[serde(default = "default_forgotten_timer")]
+    pub forgotten_timer_minutes: u32,
+    #[serde(default)]
+    pub keep_screen_on_focus: bool,
+    #[serde(default = "default_timer_presets")]
+    pub timer_presets: Vec<PomodoroPreset>,
+
+    // ---- time tracking -----------------------------------------------------
+    #[serde(default)]
+    pub time_category_labels: TimeCategoryLabels,
+    #[serde(default)]
+    pub time_budgets: TimeBudgetSettings,
+
+    // ---- journal -----------------------------------------------------------
+    #[serde(default)]
+    pub journal_settings: JournalSettings,
+
+    // ---- appearance --------------------------------------------------------
+    /// True-black AMOLED background for dark palettes.
+    #[serde(default)]
+    pub amoled: bool,
+    /// High-contrast accessibility palette.
+    #[serde(default)]
+    pub high_contrast: bool,
+}
+
+const fn default_correlation_min_pairs() -> u32 {
+    14
+}
+
+const fn default_long_break() -> u32 {
+    15
+}
+
+const fn default_cycles_before_long_break() -> u8 {
+    4
+}
+
+const fn default_forgotten_timer() -> u32 {
+    240
+}
+
+fn default_timer_presets() -> Vec<PomodoroPreset> {
+    vec![
+        PomodoroPreset {
+            name: "25/5".to_owned(),
+            work_minutes: 25,
+            break_minutes: 5,
+        },
+        PomodoroPreset {
+            name: "50/10".to_owned(),
+            work_minutes: 50,
+            break_minutes: 10,
+        },
+        PomodoroPreset {
+            name: "90/20".to_owned(),
+            work_minutes: 90,
+            break_minutes: 20,
+        },
+    ]
 }
 
 /// Current version of the settings layout; older blobs are migrated on load.
@@ -1168,6 +1500,32 @@ impl Default for AppSettings {
             time_format: TimeFormat::default(),
             date_format: DateFormat::default(),
             timezone_offset_minutes: None,
+            simple_mode: false,
+            onboarding_goal: String::new(),
+            day_start_hour: 0,
+            global_pause_until: None,
+            privacy_protect_recents: true,
+            streak_freezes_per_month: 0,
+            correlation_min_pairs: default_correlation_min_pairs(),
+            today_group_by_time: false,
+            show_running_timer: true,
+            show_daily_tip: true,
+            haptics: true,
+            sounds: true,
+            show_rewards: true,
+            rewards: Vec::new(),
+            timer_long_break_minutes: default_long_break(),
+            timer_cycles_before_long_break: default_cycles_before_long_break(),
+            timer_auto_start_break: false,
+            timer_auto_start_work: false,
+            forgotten_timer_minutes: default_forgotten_timer(),
+            keep_screen_on_focus: false,
+            timer_presets: default_timer_presets(),
+            time_category_labels: TimeCategoryLabels::default(),
+            time_budgets: TimeBudgetSettings::default(),
+            journal_settings: JournalSettings::default(),
+            amoled: false,
+            high_contrast: false,
         }
     }
 }
@@ -1370,8 +1728,59 @@ impl AppSettings {
         }
         self.today_blocks = self.normalized_today_blocks();
 
+        // ---- 0.5 additions ---------------------------------------------------
+        self.day_start_hour = self.day_start_hour.min(6);
+        self.streak_freezes_per_month = self.streak_freezes_per_month.min(8);
+        self.correlation_min_pairs = self.correlation_min_pairs.clamp(3, 100);
+        if self.onboarding_goal.chars().count() > 20 {
+            self.onboarding_goal.clear();
+        }
+        self.timer_long_break_minutes = self.timer_long_break_minutes.clamp(5, 60);
+        self.timer_cycles_before_long_break = self.timer_cycles_before_long_break.clamp(1, 12);
+        self.forgotten_timer_minutes = self.forgotten_timer_minutes.clamp(30, 720);
+        self.timer_presets.retain(|preset| {
+            !preset.name.trim().is_empty()
+                && preset.name.chars().count() <= 30
+                && (1..=240).contains(&preset.work_minutes)
+                && (1..=120).contains(&preset.break_minutes)
+        });
+        self.timer_presets.truncate(6);
+        if self.timer_presets.is_empty() {
+            self.timer_presets = default_timer_presets();
+        }
+        self.rewards.retain_mut(|reward| {
+            reward.title = reward.title.trim().to_owned();
+            !reward.title.is_empty()
+                && reward.title.chars().count() <= 120
+                && (1..=3_650).contains(&reward.target_days)
+        });
+        self.rewards.truncate(20);
+        for label in [
+            &mut self.time_category_labels.useful,
+            &mut self.time_category_labels.neutral,
+            &mut self.time_category_labels.wasted,
+        ] {
+            let trimmed = label.trim().chars().take(30).collect::<String>();
+            *label = if trimmed.is_empty() {
+                "—".to_owned()
+            } else {
+                trimmed
+            };
+        }
+        self.time_budgets.useful_daily_minutes = self.time_budgets.useful_daily_minutes.min(1_440);
+        self.time_budgets.neutral_daily_minutes =
+            self.time_budgets.neutral_daily_minutes.min(1_440);
+        self.time_budgets.wasted_daily_minutes = self.time_budgets.wasted_daily_minutes.min(1_440);
+        self.journal_settings.font_scale = self.journal_settings.font_scale.clamp(85, 150);
+        self.journal_settings
+            .custom_prompts
+            .retain(|prompt| !prompt.trim().is_empty() && prompt.chars().count() <= 200);
+        self.journal_settings.custom_prompts.truncate(20);
+
         // ---- sleep -----------------------------------------------------------
         self.sleep.nap_goal_minutes = self.sleep.nap_goal_minutes.min(240);
+        self.sleep.rolling_debt_days = self.sleep.rolling_debt_days.clamp(7, 30);
+        self.sleep.shift_step_minutes = self.sleep.shift_step_minutes.clamp(5, 60);
         self.sleep.weekend_days.retain(|day| *day < 7);
         self.sleep.weekend_days.sort_unstable();
         self.sleep.weekend_days.dedup();
@@ -1384,8 +1793,27 @@ impl AppSettings {
                 rule.days = 0x7F;
             }
         }
+        self.notifications.max_per_day = self.notifications.max_per_day.min(100);
+        if self.notifications.quiet_start.is_none() {
+            self.notifications.quiet_start = default_quiet_start();
+        }
+        if self.notifications.quiet_end.is_none() {
+            self.notifications.quiet_end = default_quiet_end();
+        }
         if !self.notifications_enabled {
             // Master switch off: rules keep their own flags, generation is paused.
+        }
+    }
+
+    /// Logical date for a wall-clock instant, honouring the configurable
+    /// "day starts at" hour (e.g. 04:00 keeps 02:00 in the previous day).
+    #[must_use]
+    pub fn logical_date(&self, naive_local: chrono::NaiveDateTime) -> NaiveDate {
+        let date = naive_local.date();
+        if self.day_start_hour > 0 && naive_local.time().hour() < u32::from(self.day_start_hour) {
+            date.pred_opt().unwrap_or(date)
+        } else {
+            date
         }
     }
 
@@ -1627,6 +2055,101 @@ impl AppSettings {
                 "некорректные выходные дни в расписании сна".into(),
             ));
         }
+        if self.day_start_hour > 6 {
+            return Err(DomainError::InvalidSetting(
+                "начало дня: от 0 до 6 часов".into(),
+            ));
+        }
+        if !(3..=100).contains(&self.correlation_min_pairs) {
+            return Err(DomainError::InvalidSetting(
+                "минимум пар для корреляции: от 3 до 100".into(),
+            ));
+        }
+        if !(7..=30).contains(&self.sleep.rolling_debt_days) {
+            return Err(DomainError::InvalidSetting(
+                "окно долга сна: от 7 до 30 дней".into(),
+            ));
+        }
+        if !(5..=60).contains(&self.sleep.shift_step_minutes) {
+            return Err(DomainError::InvalidSetting(
+                "шаг сдвига режима: от 5 до 60 минут".into(),
+            ));
+        }
+        if !(5..=60).contains(&self.timer_long_break_minutes)
+            || !(1..=12).contains(&self.timer_cycles_before_long_break)
+            || !(30..=720).contains(&self.forgotten_timer_minutes)
+        {
+            return Err(DomainError::InvalidSetting(
+                "некорректные параметры таймера".into(),
+            ));
+        }
+        if self.timer_presets.is_empty() || self.timer_presets.len() > 6 {
+            return Err(DomainError::InvalidSetting(
+                "пресетов таймера: от 1 до 6".into(),
+            ));
+        }
+        for preset in &self.timer_presets {
+            if preset.name.trim().is_empty()
+                || preset.name.chars().count() > 30
+                || !(1..=240).contains(&preset.work_minutes)
+                || !(1..=120).contains(&preset.break_minutes)
+            {
+                return Err(DomainError::InvalidSetting(
+                    "некорректный пресет таймера".into(),
+                ));
+            }
+        }
+        if self.journal_settings.font_scale > 150 || self.journal_settings.font_scale < 85 {
+            return Err(DomainError::InvalidSetting(
+                "шрифт дневника: от 85 до 150%".into(),
+            ));
+        }
+        if self.journal_settings.custom_prompts.len() > 20
+            || self
+                .journal_settings
+                .custom_prompts
+                .iter()
+                .any(|prompt| prompt.trim().is_empty() || prompt.chars().count() > 200)
+        {
+            return Err(DomainError::InvalidSetting(
+                "некорректные свои подсказки дневника".into(),
+            ));
+        }
+        if self.rewards.len() > 20
+            || self.rewards.iter().any(|reward| {
+                reward.title.trim().is_empty()
+                    || reward.title.chars().count() > 120
+                    || !(1..=3_650).contains(&reward.target_days)
+            })
+        {
+            return Err(DomainError::InvalidSetting(
+                "некорректные личные награды".into(),
+            ));
+        }
+        for label in [
+            &self.time_category_labels.useful,
+            &self.time_category_labels.neutral,
+            &self.time_category_labels.wasted,
+        ] {
+            if label.trim().is_empty() || label.chars().count() > 30 {
+                return Err(DomainError::InvalidSetting(
+                    "названия категорий времени: от 1 до 30 знаков".into(),
+                ));
+            }
+        }
+        if self.time_budgets.useful_daily_minutes > 1_440
+            || self.time_budgets.neutral_daily_minutes > 1_440
+            || self.time_budgets.wasted_daily_minutes > 1_440
+        {
+            return Err(DomainError::InvalidSetting(
+                "бюджет категории времени — не больше 1440 минут".into(),
+            ));
+        }
+        if self.notifications.max_per_day > 100 {
+            return Err(DomainError::InvalidSetting(
+                "уведомлений в день: от 0 до 100".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -1658,6 +2181,11 @@ impl AppSettings {
     /// feature dependency is enabled.
     #[must_use]
     pub fn home_card_shown(&self, id: &str) -> bool {
+        if self.simple_mode
+            && !matches!(id, "habits" | "daily_goals" | "streak" | "upcoming_habits")
+        {
+            return false;
+        }
         home_card_available(id, &self.features)
             && self.home_card(id).is_some_and(|card| card.visible)
     }
@@ -1678,6 +2206,9 @@ impl AppSettings {
     /// Whether a page (0..=7) is available with the current feature switches.
     #[must_use]
     pub const fn page_enabled(&self, page: i32) -> bool {
+        if self.simple_mode && !matches!(page, 0 | 1 | 5) {
+            return false;
+        }
         match page {
             0 | 1 | 5 => true,
             2 => self.features.calendar,
@@ -1812,7 +2343,7 @@ fn merge_notifications(
         }
     }
     for key in raw_map.keys() {
-        if !matches!(
+        if matches!(
             key.as_str(),
             "habit_reminders"
                 | "sleep_reminder"
@@ -1822,8 +2353,28 @@ fn merge_notifications(
                 | "weekly_report"
                 | "progress_update"
         ) {
-            repaired = true;
+            continue;
         }
+        let known = matches!(
+            key.as_str(),
+            "quiet_hours_enabled"
+                | "quiet_start"
+                | "quiet_end"
+                | "max_per_day"
+                | "hide_content_on_lock_screen"
+                | "warm_texts"
+        );
+        if known
+            && let (Some(value), Ok(mut map)) = (raw_map.get(key), serde_json::to_value(&result))
+            && let Some(object) = map.as_object_mut()
+        {
+            object.insert(key.clone(), value.clone());
+            if let Ok(parsed) = serde_json::from_value::<NotificationSettings>(map) {
+                result = parsed;
+                continue;
+            }
+        }
+        repaired = true;
     }
     (result, repaired)
 }
@@ -2078,6 +2629,10 @@ mod tests {
                 date: NaiveDate::from_ymd_opt(2026, 2, 1).unwrap(),
                 paused_at: None,
                 pomodoro: true,
+                habit_id: None,
+                phase: TimerPhase::Work,
+                cycle: 0,
+                project: String::new(),
             }),
             ..AppSettings::default()
         };
@@ -2444,5 +2999,142 @@ mod tests {
         let json = serde_json::to_string(&settings).unwrap();
         let back: AppSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, settings);
+    }
+
+    #[test]
+    fn quiet_hours_handle_windows_crossing_midnight() {
+        let mut settings = AppSettings::default();
+        settings.notifications.quiet_hours_enabled = true;
+        settings.notifications.quiet_start = Some(NaiveTime::from_hms_opt(23, 0, 0).unwrap());
+        settings.notifications.quiet_end = Some(NaiveTime::from_hms_opt(7, 0, 0).unwrap());
+        assert!(
+            settings
+                .notifications
+                .is_quiet_at(NaiveTime::from_hms_opt(23, 30, 0).unwrap())
+        );
+        assert!(
+            settings
+                .notifications
+                .is_quiet_at(NaiveTime::from_hms_opt(2, 0, 0).unwrap())
+        );
+        assert!(
+            !settings
+                .notifications
+                .is_quiet_at(NaiveTime::from_hms_opt(7, 0, 0).unwrap())
+        );
+        assert!(
+            !settings
+                .notifications
+                .is_quiet_at(NaiveTime::from_hms_opt(12, 0, 0).unwrap())
+        );
+        assert!(
+            !settings
+                .notifications
+                .is_quiet_at(NaiveTime::from_hms_opt(22, 59, 0).unwrap())
+        );
+        settings.notifications.quiet_hours_enabled = false;
+        assert!(
+            !settings
+                .notifications
+                .is_quiet_at(NaiveTime::from_hms_opt(2, 0, 0).unwrap())
+        );
+    }
+
+    #[test]
+    fn logical_day_respects_the_day_start_hour() {
+        let mut settings = AppSettings::default();
+        assert_eq!(settings.day_start_hour, 0);
+        let night = NaiveDate::from_ymd_opt(2026, 2, 2)
+            .unwrap()
+            .and_hms_opt(2, 30, 0)
+            .unwrap();
+        assert_eq!(settings.logical_date(night), night.date());
+        settings.day_start_hour = 4;
+        assert_eq!(
+            settings.logical_date(night),
+            NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()
+        );
+        let morning = NaiveDate::from_ymd_opt(2026, 2, 2)
+            .unwrap()
+            .and_hms_opt(5, 0, 0)
+            .unwrap();
+        assert_eq!(settings.logical_date(morning), morning.date());
+    }
+
+    #[test]
+    fn new_personalization_fields_normalize_and_validate() {
+        let mut settings = AppSettings::default();
+        settings.validate().unwrap();
+        assert_eq!(settings.timer_presets.len(), 3);
+        assert_eq!(settings.journal_settings.font_scale, 100);
+        assert!(!settings.notifications.quiet_hours_enabled);
+        assert_eq!(settings.correlation_min_pairs, 14);
+        assert_eq!(settings.day_start_hour, 0);
+        assert_eq!(settings.sleep.rolling_debt_days, 14);
+        assert!(settings.haptics);
+        assert!(settings.sounds);
+        // Out-of-range values are clamped by normalize.
+        settings.day_start_hour = 20;
+        settings.timer_presets.clear();
+        settings.journal_settings.font_scale = 500;
+        settings.notifications.max_per_day = 500;
+        settings.time_category_labels.useful = "  Фокус  ".into();
+        settings.normalize();
+        assert_eq!(settings.day_start_hour, 6);
+        assert_eq!(settings.timer_presets.len(), 3);
+        assert_eq!(settings.journal_settings.font_scale, 150);
+        assert_eq!(settings.notifications.max_per_day, 100);
+        assert_eq!(settings.time_category_labels.useful, "Фокус");
+        settings.validate().unwrap();
+        // Invalid preset is rejected by validate.
+        settings.timer_presets[0].work_minutes = 0;
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn simple_mode_keeps_only_essentials_visible() {
+        let mut settings = AppSettings {
+            simple_mode: true,
+            ..AppSettings::default()
+        };
+        assert!(settings.page_enabled(0));
+        assert!(settings.page_enabled(1));
+        assert!(settings.page_enabled(5));
+        assert!(!settings.page_enabled(4));
+        assert!(!settings.page_enabled(7));
+        assert!(settings.home_card_shown("habits"));
+        assert!(!settings.home_card_shown("sleep_info"));
+        assert!(!settings.home_card_shown("time"));
+        assert_eq!(settings.resolved_start_page(), 0);
+        // Settings remain reachable so simple mode can be switched off.
+        settings.start_page = 5;
+        assert_eq!(settings.resolved_start_page(), 5);
+    }
+
+    #[test]
+    fn new_fields_survive_lenient_repair_and_round_trip() {
+        let mut settings = AppSettings {
+            day_start_hour: 4,
+            timer_auto_start_break: true,
+            rewards: vec![RewardGoal {
+                title: "Купить книгу".into(),
+                target_days: 30,
+            }],
+            ..AppSettings::default()
+        };
+        settings.notifications.quiet_hours_enabled = true;
+        settings.notifications.max_per_day = 4;
+        settings.notifications.warm_texts = false;
+        settings.journal_settings.custom_prompts = vec!["Что нового?".into()];
+        settings.sleep.rolling_debt_days = 10;
+        let json = serde_json::to_string(&settings).unwrap();
+        let (back, repaired) = AppSettings::from_json_lenient(&json);
+        assert!(!repaired);
+        assert_eq!(back, settings);
+        let broken = r#"{"day_start_hour": 4, "notifications": {"max_per_day": "oops"}}"#;
+        let (fixed, repaired) = AppSettings::from_json_lenient(broken);
+        assert!(repaired);
+        assert_eq!(fixed.day_start_hour, 4);
+        assert_eq!(fixed.notifications.max_per_day, 10);
     }
 }

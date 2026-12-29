@@ -113,7 +113,38 @@ pub(super) fn geometry(settings: &AppSettings) -> Geometry {
 /// appearance to the window. `system_dark` is the device dark-mode flag.
 pub(crate) fn apply_appearance(ui: &AppWindow, settings: &AppSettings, system_dark: bool) {
     let dark = palette::resolve_dark(settings, system_dark);
-    let resolved = palette::resolve_palette(settings, dark);
+    let mut resolved = palette::resolve_palette(settings, dark);
+    // True-black AMOLED mode only applies to dark themes: surfaces become
+    // almost pure black while the text/accent contrast already checked by the
+    // palette math stays intact.
+    if settings.amoled && dark {
+        resolved.paper = 0x0000_0000;
+        resolved.surface = 0x000A_0A0B;
+        resolved.surface_alt = 0x0012_1214;
+        resolved.surface_hover = 0x001B_1B1E;
+        resolved.field = 0x0011_1113;
+        resolved.sidebar = 0x0005_0506;
+        resolved.masthead = 0x0005_0506;
+        resolved.line = 0x0026_2629;
+        resolved.line_strong = 0x003A_3A3F;
+        resolved.track = 0x001F_1F22;
+    }
+    // High-contrast mode pushes text and separators to maximum contrast.
+    if settings.high_contrast {
+        if dark {
+            resolved.ink = 0x00FF_FFFF;
+            resolved.muted = 0x00E8_E8E8;
+            resolved.faint = 0x00CF_CFCF;
+            resolved.line = 0x009A_9AA0;
+            resolved.line_strong = 0x00E0_E0E5;
+        } else {
+            resolved.ink = 0x0000_0000;
+            resolved.muted = 0x001A_1A1A;
+            resolved.faint = 0x0033_3333;
+            resolved.line = 0x0055_5555;
+            resolved.line_strong = 0x0000_0000;
+        }
+    }
     apply_palette(ui, &resolved);
 
     let theme = ui.global::<Theme>();
@@ -146,6 +177,7 @@ pub(crate) fn apply_appearance(ui: &AppWindow, settings: &AppSettings, system_da
     let scale = settings.font_scale.clamp(85, 115) as f32 / 100.0;
     theme.set_font_scale(scale);
 
+    crate::android_native::set_secure_screen(settings.privacy_protect_recents);
     let state = ui.global::<AppState>();
     state.set_full_screen(settings.full_screen);
     state.set_compact_cards(settings.compact_cards);

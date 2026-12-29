@@ -8,6 +8,7 @@
 
 slint::include_modules!();
 
+mod android_native;
 mod controller;
 mod format;
 mod i18n;
@@ -23,7 +24,9 @@ pub use services::{AppServices, build_services, default_data_dir};
 /// Opens the local database, builds services and runs the phone UI.
 pub fn run() -> Result<(), Box<dyn Error>> {
     init_tracing();
-    let services = build_services(default_data_dir())?;
+    let data_dir = default_data_dir();
+    install_panic_hook(data_dir.clone());
+    let services = build_services(data_dir)?;
     let ui = AppWindow::new()?;
     let controller = AppController::new(ui.as_weak(), services);
     controller.bind_callbacks();
@@ -38,7 +41,9 @@ pub fn run_preview(width: f32, height: f32) -> Result<(), Box<dyn Error>> {
     use slint::ComponentHandle as _;
 
     init_tracing();
-    let services = build_services(default_data_dir())?;
+    let data_dir = default_data_dir();
+    install_panic_hook(data_dir.clone());
+    let services = build_services(data_dir)?;
     let ui = AppWindow::new()?;
     ui.window().set_size(slint::LogicalSize::new(width, height));
     let controller = AppController::new(ui.as_weak(), services);
@@ -46,6 +51,33 @@ pub fn run_preview(width: f32, height: f32) -> Result<(), Box<dyn Error>> {
     controller.initialize();
     ui.run()?;
     Ok(())
+}
+
+/// Writes a local crash report next to the database if Rust panics. Nothing is
+/// sent anywhere automatically: the user can inspect or share the file by hand.
+fn install_panic_hook(data_dir: std::path::PathBuf) {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|value| (*value).to_owned())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "неизвестная ошибка".to_owned());
+        let location = info
+            .location()
+            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
+            .unwrap_or_default();
+        let report = format!(
+            "Habits {} — локальный отчёт о сбое\nВремя: {}\nГде: {location}\nСообщение: {message}\n\nОтчёт сохранён только на этом устройстве. Его можно передать разработчику вручную.\n",
+            env!("CARGO_PKG_VERSION"),
+            chrono::Local::now().to_rfc3339(),
+        );
+        let _ = std::fs::create_dir_all(&data_dir);
+        let _ = std::fs::write(data_dir.join(format!("crash-report-{stamp}.txt")), report);
+        previous(info);
+    }));
 }
 
 fn init_tracing() {
@@ -64,9 +96,10 @@ fn init_tracing() {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
-    // Storage paths must be read before `app` is moved into Slint.
+    // Storage paths and JNI handles must be read before `app` is moved into Slint.
     let (data_dir, exports_dir) = android_storage_paths(&app);
     configure_android_storage(data_dir.clone(), exports_dir);
+    android_native::configure(app.vm_as_ptr(), app.activity_as_ptr());
 
     if let Err(error) = slint::android::init(app) {
         write_startup_error(&data_dir, &format!("Slint init failed: {error}"));

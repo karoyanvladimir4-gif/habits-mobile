@@ -108,6 +108,10 @@ impl AppController {
         }
         {
             let this = Rc::clone(self);
+            actions.on_toggle_habit_at_most(move || this.toggle_habit_at_most());
+        }
+        {
+            let this = Rc::clone(self);
             actions.on_cycle_habit_next(move || this.cycle_habit_next());
         }
         {
@@ -299,6 +303,13 @@ impl AppController {
             subtasks: Vec::new(),
             weekday_targets: BTreeMap::new(),
             next_habit_id: None,
+            start_date: None,
+            end_date: None,
+            direction: habits_domain::habit::HabitDirection::AtLeast,
+            motivation: String::new(),
+            cue: String::new(),
+            if_then: String::new(),
+            reminders: Vec::new(),
         }
     }
 
@@ -825,6 +836,10 @@ impl AppController {
                 };
                 (4, days, [false; 7])
             }
+            HabitSchedule::TimesPerMonth { times } => (5, times.to_string(), [false; 7]),
+            HabitSchedule::NthWeekdayOfMonth { ordinal, weekday } => {
+                (6, format!("{ordinal},{}", weekday.index()), [false; 7])
+            }
         };
         self.state.borrow_mut().habit_form_editing = Some(habit_id);
         let state = ui.global::<AppState>();
@@ -896,6 +911,8 @@ impl AppController {
         set_weekday_target_fields(&state, &habit.weekday_targets);
         state.set_new_habit_routine(routine_index(&habit.routine));
         state.set_new_habit_negative(habit.negative);
+        state
+            .set_new_habit_at_most(habit.direction == habits_domain::habit::HabitDirection::AtMost);
         state.set_new_day_0(days[0]);
         state.set_new_day_1(days[1]);
         state.set_new_day_2(days[2]);
@@ -931,6 +948,13 @@ impl AppController {
         if let Some(ui) = self.ui() {
             ui.global::<AppState>()
                 .set_new_habit_routine(index.clamp(0, 3));
+        }
+    }
+
+    fn toggle_habit_at_most(&self) {
+        if let Some(ui) = self.ui() {
+            let state = ui.global::<AppState>();
+            state.set_new_habit_at_most(!state.get_new_habit_at_most());
         }
     }
 
@@ -1026,6 +1050,13 @@ impl AppController {
             subtasks: Vec::new(),
             weekday_targets: BTreeMap::new(),
             next_habit_id: None,
+            start_date: None,
+            end_date: None,
+            direction: habits_domain::habit::HabitDirection::AtLeast,
+            motivation: String::new(),
+            cue: String::new(),
+            if_then: String::new(),
+            reminders: Vec::new(),
         };
         match self.services.habits.create_habit(command) {
             Ok(_) => {
@@ -1308,6 +1339,11 @@ impl AppController {
                     .map(|(id, _)| *id)
             }
         };
+        let existing = self
+            .state
+            .borrow()
+            .habit_form_editing
+            .and_then(|id| self.services.habits.get_habit(id).ok());
         let command = NewHabit {
             name,
             schedule,
@@ -1333,6 +1369,25 @@ impl AppController {
                 weekday_targets
             },
             next_habit_id,
+            start_date: existing.as_ref().and_then(|habit| habit.start_date),
+            end_date: existing.as_ref().and_then(|habit| habit.end_date),
+            direction: if state.get_new_habit_at_most() {
+                habits_domain::habit::HabitDirection::AtMost
+            } else {
+                habits_domain::habit::HabitDirection::AtLeast
+            },
+            motivation: existing
+                .as_ref()
+                .map_or_else(String::new, |habit| habit.motivation.clone()),
+            cue: existing
+                .as_ref()
+                .map_or_else(String::new, |habit| habit.cue.clone()),
+            if_then: existing
+                .as_ref()
+                .map_or_else(String::new, |habit| habit.if_then.clone()),
+            reminders: existing
+                .as_ref()
+                .map_or_else(Vec::new, |habit| habit.reminders.clone()),
         };
 
         let editing = self.state.borrow().habit_form_editing;
@@ -2459,6 +2514,29 @@ fn form_schedule_from_state(state: &AppState, today: NaiveDate) -> Result<HabitS
         4 => parse_month_days(&state.get_new_habit_month_days()).and_then(|days| {
             HabitSchedule::month_days(days).map_err(|error| crate::i18n::tr(&error.to_string()))
         }),
+        5 => number
+            .trim()
+            .parse::<u8>()
+            .map_err(|_| "Норма должна быть числом от 1 до 31".to_owned())
+            .and_then(|times| {
+                HabitSchedule::times_per_month(times)
+                    .map_err(|error| crate::i18n::tr(&error.to_string()))
+            }),
+        6 => {
+            let mut parts = number.trim().split(',');
+            let ordinal = parts
+                .next()
+                .and_then(|value| value.trim().parse::<i8>().ok())
+                .ok_or_else(|| "Укажите порядок дня: 1–5 или -1".to_owned())?;
+            let weekday = parts
+                .next()
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .filter(|index| *index < 7)
+                .map(DayOfWeek::from_index)
+                .ok_or_else(|| "Укажите день недели 0–6".to_owned())?;
+            HabitSchedule::nth_weekday_of_month(ordinal, weekday)
+                .map_err(|error| crate::i18n::tr(&error.to_string()))
+        }
         _ => Ok(HabitSchedule::Daily),
     }
 }
@@ -2467,6 +2545,9 @@ fn form_schedule_from_state(state: &AppState, today: NaiveDate) -> Result<HabitS
 fn schedule_preview(schedule: &HabitSchedule, today: NaiveDate) -> String {
     if let HabitSchedule::TimesPerWeek { times } = schedule {
         return format!("Гибкий график: {times} раз в неделю — отмечайте в любой день.");
+    }
+    if let HabitSchedule::TimesPerMonth { times } = schedule {
+        return format!("Гибкий график: {times} раз в месяц — отмечайте в любой день.");
     }
     let mut dates = Vec::new();
     let mut day = today;

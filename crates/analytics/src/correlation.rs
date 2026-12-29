@@ -1,5 +1,7 @@
 //! Correlation helpers used by insights and reports.
 
+use serde::{Deserialize, Serialize};
+
 use crate::stats::{mean, stddev};
 
 /// Pearson correlation coefficient.
@@ -33,6 +35,59 @@ pub fn pearson_pairs(pairs: &[(f64, f64)]) -> Option<f64> {
     let xs: Vec<f64> = pairs.iter().map(|(x, _)| *x).collect();
     let ys: Vec<f64> = pairs.iter().map(|(_, y)| *y).collect();
     pearson(&xs, &ys)
+}
+
+/// Minimum number of paired observations before a correlation is shown to
+/// the user: on tiny samples Pearson's r is mostly noise.
+pub const MIN_CORRELATION_PAIRS: usize = 14;
+/// Number of pairs from which a correlation is considered well-supported.
+pub const STRONG_CORRELATION_PAIRS: usize = 30;
+
+/// Confidence label for a correlation based on the sample size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CorrelationConfidence {
+    Insufficient,
+    Low,
+    Medium,
+    High,
+}
+
+impl CorrelationConfidence {
+    #[must_use]
+    pub const fn label_ru(self) -> &'static str {
+        match self {
+            Self::Insufficient => "недостаточно данных",
+            Self::Low => "предварительно",
+            Self::Medium => "уверенно",
+            Self::High => "надёжно",
+        }
+    }
+}
+
+/// Confidence of a correlation derived only from the number of paired days.
+#[must_use]
+pub fn correlation_confidence(pairs: usize) -> CorrelationConfidence {
+    if pairs < MIN_CORRELATION_PAIRS {
+        CorrelationConfidence::Insufficient
+    } else if pairs < MIN_CORRELATION_PAIRS + 7 {
+        CorrelationConfidence::Low
+    } else if pairs < STRONG_CORRELATION_PAIRS {
+        CorrelationConfidence::Medium
+    } else {
+        CorrelationConfidence::High
+    }
+}
+
+/// Pearson correlation that is only returned when there are enough paired
+/// days (`MIN_CORRELATION_PAIRS`). Use this for user-facing insights; the raw
+/// [`pearson_pairs`] stays available for experiments and diagnostics.
+#[must_use]
+pub fn pearson_pairs_reliable(pairs: &[(f64, f64)]) -> Option<f64> {
+    if pairs.len() < MIN_CORRELATION_PAIRS {
+        return None;
+    }
+    pearson_pairs(pairs)
 }
 
 /// Qualitative strength of a correlation, useful for UI copy.
@@ -91,5 +146,21 @@ mod tests {
         assert_eq!(strength(-0.3), CorrelationStrength::Weak);
         assert_eq!(strength(0.5), CorrelationStrength::Moderate);
         assert_eq!(strength(-0.9), CorrelationStrength::Strong);
+    }
+
+    #[test]
+    fn small_samples_are_not_reported_as_correlations() {
+        let small: Vec<(f64, f64)> = (0..13).map(|i| (f64::from(i), f64::from(i))).collect();
+        assert!(pearson_pairs(&small).is_some());
+        assert!(pearson_pairs_reliable(&small).is_none());
+        assert_eq!(
+            correlation_confidence(small.len()),
+            CorrelationConfidence::Insufficient
+        );
+        let enough: Vec<(f64, f64)> = (0..14).map(|i| (f64::from(i), f64::from(i))).collect();
+        assert!(pearson_pairs_reliable(&enough).is_some());
+        assert_eq!(correlation_confidence(14), CorrelationConfidence::Low);
+        assert_eq!(correlation_confidence(21), CorrelationConfidence::Medium);
+        assert_eq!(correlation_confidence(30), CorrelationConfidence::High);
     }
 }

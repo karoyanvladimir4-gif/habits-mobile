@@ -407,7 +407,14 @@ impl AppController {
             .journal
             .save(date, &title, &content, mood, energy, &tags)
         {
-            Ok(_) => true,
+            Ok(_) => {
+                if let Some(ui) = self.ui() {
+                    ui.global::<AppState>().set_journal_status(
+                        format!("Сохранено · {}", Local::now().format("%H:%M")).into(),
+                    );
+                }
+                true
+            }
             Err(error) => {
                 tracing::warn!(%error, "journal autosave failed");
                 false

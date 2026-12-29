@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::error::DomainError;
@@ -24,6 +24,12 @@ pub struct JournalEntry {
     #[serde(default)]
     pub pinned: bool,
     pub tags: Vec<String>,
+    /// Local time of day the note belongs to (optional).
+    #[serde(default)]
+    pub entry_time: Option<NaiveTime>,
+    /// Fine-grained emotion chips: calm, anxiety, joy, etc.
+    #[serde(default)]
+    pub mood_tags: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -46,6 +52,8 @@ impl JournalEntry {
             energy: None,
             pinned: false,
             tags: normalize_tags(tags)?,
+            entry_time: None,
+            mood_tags: Vec::new(),
             created_at: now,
             updated_at: now,
         })
@@ -53,6 +61,40 @@ impl JournalEntry {
 
     pub fn set_energy(&mut self, energy: Option<Rating>) {
         self.energy = energy;
+    }
+
+    /// Sets the note time and emotion chips, trimming and deduplicating them.
+    pub fn set_extras(
+        &mut self,
+        entry_time: Option<NaiveTime>,
+        mood_tags: &[String],
+    ) -> Result<(), DomainError> {
+        let mut seen = BTreeSet::new();
+        let mut clean = Vec::new();
+        for tag in mood_tags {
+            let tag = tag.trim();
+            if tag.is_empty() {
+                continue;
+            }
+            if tag.chars().count() > 30 {
+                return Err(DomainError::TextTooLong {
+                    field: "mood tag",
+                    max: 30,
+                });
+            }
+            if seen.insert(tag.to_lowercase()) {
+                clean.push(tag.to_owned());
+            }
+        }
+        if clean.len() > 6 {
+            return Err(DomainError::TooManyItems {
+                field: "mood tags",
+                max: 6,
+            });
+        }
+        self.entry_time = entry_time;
+        self.mood_tags = clean;
+        Ok(())
     }
 
     pub const fn set_pinned(&mut self, pinned: bool) {
@@ -124,6 +166,21 @@ mod tests {
     fn too_many_tags_are_rejected() {
         let tags: Vec<String> = (0..11).map(|i| format!("tag{i}")).collect();
         assert!(normalize_tags(&tags).is_err());
+    }
+
+    #[test]
+    fn extras_validate_time_and_emotion_chips() {
+        let date = NaiveDate::from_ymd_opt(2026, 2, 1).unwrap();
+        let mut entry = JournalEntry::new(date, "", "Текст", None, &[], Utc::now()).unwrap();
+        let time = NaiveTime::from_hms_opt(21, 30, 0).unwrap();
+        entry
+            .set_extras(Some(time), &["Спокойствие".into(), "спокойствие".into()])
+            .unwrap();
+        assert_eq!(entry.entry_time, Some(time));
+        assert_eq!(entry.mood_tags, vec!["Спокойствие"]);
+        let too_many: Vec<String> = (0..7).map(|i| format!("э{i}")).collect();
+        assert!(entry.set_extras(Some(time), &too_many).is_err());
+        assert!(entry.set_extras(None, &["x".repeat(31)]).is_err());
     }
 
     #[test]

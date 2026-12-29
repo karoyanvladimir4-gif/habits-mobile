@@ -236,6 +236,31 @@ impl SqliteDatabase {
         })
     }
 
+    /// Permanently deletes every user record (habits, history, sleep, time,
+    /// diary, notifications) and resets settings. The transaction is atomic:
+    /// either everything is gone or nothing changed. Backups on disk are NOT
+    /// touched here; the caller removes them explicitly after confirmation.
+    pub fn wipe_all_data(&self) -> Result<(), RepositoryError> {
+        self.with_connection(|conn| {
+            let tx = conn.transaction().map_err(map_sqlite_error)?;
+            for table in [
+                "habit_entries",
+                "habit_history",
+                "habit_schedules",
+                "habits",
+                "sleep_records",
+                "time_entries",
+                "journal_entries",
+                "notifications",
+                "settings",
+            ] {
+                tx.execute(&format!("DELETE FROM {table}"), [])
+                    .map_err(map_sqlite_error)?;
+            }
+            tx.commit().map_err(map_sqlite_error)
+        })
+    }
+
     /// Rebuilds the database file and refreshes query planner statistics.
     ///
     /// `VACUUM` needs free disk space roughly equal to the database size and
@@ -894,5 +919,45 @@ mod tests {
             handle.join().unwrap();
         }
         assert!(db.pool.lock().unwrap().len() <= MAX_IDLE_CONNECTIONS);
+    }
+
+    #[test]
+    fn wipe_all_data_clears_every_user_table_atomically() {
+        let db = SqliteDatabase::open_in_memory().unwrap();
+        db.with_connection(|conn| {
+            conn.execute_batch(
+                "INSERT INTO habits (id, name, schedule_json, target, created_at)
+                     VALUES ('h1', 'Вода', '{\"type\":\"daily\"}', 1.0, '2026-01-01T00:00:00Z');
+                 INSERT INTO habit_entries (id, habit_id, entry_date, amount, target_snapshot, completed, logged_at)
+                     VALUES ('e1', 'h1', '2026-01-02', 1.0, 1.0, 1, '2026-01-02T00:00:00Z');
+                 INSERT INTO habit_schedules (habit_id, schedule_json, valid_from)
+                     VALUES ('h1', '{\"type\":\"daily\"}', '2026-01-01');
+                 INSERT INTO journal_entries (id, entry_date, content, created_at, updated_at)
+                     VALUES ('j1', '2026-01-02', 'Текст', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z');
+                 INSERT INTO settings (key, value) VALUES ('app_settings', '{}');",
+            )
+            .map_err(map_sqlite_error)?;
+            Ok(())
+        })
+        .unwrap();
+        db.wipe_all_data().unwrap();
+        let stats = db.stats().unwrap();
+        assert_eq!(stats.habits, 0);
+        assert_eq!(stats.habit_entries, 0);
+        assert_eq!(stats.journal_entries, 0);
+        db.with_connection(|conn| {
+            let settings: i64 = conn
+                .query_row("SELECT count(*) FROM settings", [], |row| row.get(0))
+                .map_err(map_sqlite_error)?;
+            let schedules: i64 = conn
+                .query_row("SELECT count(*) FROM habit_schedules", [], |row| row.get(0))
+                .map_err(map_sqlite_error)?;
+            Ok((settings, schedules))
+        })
+        .map(|(settings, schedules)| {
+            assert_eq!(settings, 0);
+            assert_eq!(schedules, 0);
+        })
+        .unwrap();
     }
 }

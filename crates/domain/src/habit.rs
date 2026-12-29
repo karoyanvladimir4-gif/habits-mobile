@@ -74,10 +74,7 @@ impl HabitSchedule {
         Ok(schedule)
     }
 
-    pub fn nth_weekday_of_month(
-        ordinal: i8,
-        weekday: DayOfWeek,
-    ) -> Result<Self, DomainError> {
+    pub fn nth_weekday_of_month(ordinal: i8, weekday: DayOfWeek) -> Result<Self, DomainError> {
         let schedule = Self::NthWeekdayOfMonth { ordinal, weekday };
         schedule.validate()?;
         Ok(schedule)
@@ -152,9 +149,7 @@ impl HabitSchedule {
     pub fn expected_completions(&self, range: DateRange) -> f64 {
         match self {
             Self::TimesPerWeek { times } => range.days() as f64 / 7.0 * f64::from(*times),
-            Self::TimesPerMonth { times } => {
-                range.days() as f64 / 30.4375 * f64::from(*times)
-            }
+            Self::TimesPerMonth { times } => range.days() as f64 / 30.4375 * f64::from(*times),
             _ => range
                 .iter_dates()
                 .filter(|date| self.is_due_on(*date))
@@ -380,6 +375,9 @@ pub struct Habit {
     #[serde(default)]
     pub reminders: Vec<HabitReminder>,
     pub created_at: DateTime<Utc>,
+    /// Last modification instant (used for merge/sync).
+    #[serde(default)]
+    pub updated_at: DateTime<Utc>,
     pub archived_at: Option<DateTime<Utc>>,
 }
 
@@ -423,8 +421,14 @@ impl Habit {
             if_then: String::new(),
             reminders: Vec::new(),
             created_at,
+            updated_at: created_at,
             archived_at: None,
         })
+    }
+
+    /// Marks the habit as modified now.
+    pub const fn touch(&mut self, at: DateTime<Utc>) {
+        self.updated_at = at;
     }
 
     /// Pause until a date (inclusive). `None` lifts the pause.
@@ -796,6 +800,15 @@ impl Habit {
     }
 }
 
+/// One version of a habit's schedule: valid from `valid_from` until
+/// `valid_to` (inclusive), or open-ended when `valid_to` is `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HabitScheduleVersion {
+    pub schedule: HabitSchedule,
+    pub valid_from: NaiveDate,
+    pub valid_to: Option<NaiveDate>,
+}
+
 /// One entry in the change log of a habit: which field changed, from what to
 /// what, and when. Used to show the history of goals and schedules.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -831,6 +844,7 @@ mod tests {
     use chrono::{NaiveDate, TimeZone};
 
     use super::*;
+    use crate::habit_entry::HabitEntry;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).expect("valid date")
@@ -1139,5 +1153,114 @@ mod tests {
         assert!(json.contains("\"type\":\"weekdays\""));
         let back: HabitSchedule = serde_json::from_str(&json).unwrap();
         assert_eq!(schedule, back);
+    }
+
+    #[test]
+    fn times_per_month_is_flexible_and_validated() {
+        let schedule = HabitSchedule::times_per_month(4).unwrap();
+        assert_eq!(schedule.kind(), "times_per_month");
+        assert!(schedule.is_due_on(date(2026, 2, 3)));
+        let range = DateRange::new(date(2026, 2, 1), date(2026, 2, 28)).unwrap();
+        // 4 per month over 28 days ≈ 3.68 expected completions.
+        assert!((schedule.expected_completions(range) - 4.0 * 28.0 / 30.4375).abs() < 1e-6);
+        assert!(HabitSchedule::times_per_month(0).is_err());
+        assert!(HabitSchedule::times_per_month(32).is_err());
+        let json = serde_json::to_string(&schedule).unwrap();
+        let back: HabitSchedule = serde_json::from_str(&json).unwrap();
+        assert_eq!(schedule, back);
+    }
+
+    #[test]
+    fn nth_weekday_of_month_matches_first_and_last_weekday() {
+        // February 2026: Mondays are 2, 9, 16, 23; Fridays are 6, 13, 20, 27.
+        let first_monday = HabitSchedule::nth_weekday_of_month(1, DayOfWeek::Monday).unwrap();
+        assert!(first_monday.is_due_on(date(2026, 2, 2)));
+        assert!(!first_monday.is_due_on(date(2026, 2, 9)));
+        assert!(first_monday.is_due_on(date(2026, 3, 2)));
+        let last_friday = HabitSchedule::nth_weekday_of_month(-1, DayOfWeek::Friday).unwrap();
+        assert!(last_friday.is_due_on(date(2026, 2, 27)));
+        assert!(!last_friday.is_due_on(date(2026, 2, 20)));
+        assert!(last_friday.is_due_on(date(2026, 1, 30)));
+        // A 5th weekday is simply skipped in months that do not have one.
+        let fifth_monday = HabitSchedule::nth_weekday_of_month(5, DayOfWeek::Monday).unwrap();
+        assert!(!fifth_monday.is_due_on(date(2026, 2, 23)));
+        assert!(fifth_monday.is_due_on(date(2026, 3, 30)));
+        assert!(HabitSchedule::nth_weekday_of_month(0, DayOfWeek::Monday).is_err());
+        assert!(HabitSchedule::nth_weekday_of_month(6, DayOfWeek::Monday).is_err());
+    }
+
+    #[test]
+    fn planning_dates_limit_due_days_and_active_window() {
+        let created = Utc.with_ymd_and_hms(2026, 2, 1, 12, 0, 0).unwrap();
+        let mut habit = Habit::new(
+            HabitName::new("Курс").unwrap(),
+            HabitSchedule::Daily,
+            TargetAmount::one(),
+            created,
+        )
+        .unwrap();
+        habit
+            .apply_context(
+                Some(date(2026, 2, 10)),
+                Some(date(2026, 2, 20)),
+                HabitDirection::AtLeast,
+                "Здоровье",
+                "После завтрака",
+                "Если устал, то сделаю минимум",
+                vec![HabitReminder {
+                    time: chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
+                    days: 0x7F,
+                    enabled: true,
+                    label: String::new(),
+                }],
+            )
+            .unwrap();
+        assert!(!habit.is_active_on(date(2026, 2, 9)));
+        assert!(habit.is_active_on(date(2026, 2, 10)));
+        assert!(!habit.is_due_on(date(2026, 2, 9)));
+        assert!(habit.is_due_on(date(2026, 2, 10)));
+        assert!(habit.is_due_on(date(2026, 2, 20)));
+        assert!(!habit.is_due_on(date(2026, 2, 21)));
+        assert_eq!(habit.motivation, "Здоровье");
+        assert_eq!(habit.cue, "После завтрака");
+        assert_eq!(habit.reminder_times_on(date(2026, 2, 10)).len(), 1);
+        // End before start is rejected atomically.
+        let before = habit.clone();
+        assert!(
+            habit
+                .apply_context(
+                    Some(date(2026, 2, 20)),
+                    Some(date(2026, 2, 10)),
+                    HabitDirection::AtLeast,
+                    "",
+                    "",
+                    "",
+                    Vec::new(),
+                )
+                .is_err()
+        );
+        assert_eq!(habit, before);
+    }
+
+    #[test]
+    fn at_most_habit_is_completed_below_the_limit() {
+        let mut habit = Habit::new(
+            HabitName::new("Экран").unwrap(),
+            HabitSchedule::Daily,
+            TargetAmount::new(120.0).unwrap(),
+            Utc::now(),
+        )
+        .unwrap();
+        habit
+            .apply_context(None, None, HabitDirection::AtMost, "", "", "", Vec::new())
+            .unwrap();
+        let day = date(2026, 2, 2);
+        assert_eq!(habit.level_for(day, 60.0), HabitLevel::Normal);
+        assert_eq!(habit.level_for(day, 120.0), HabitLevel::Normal);
+        assert_eq!(habit.level_for(day, 180.0), HabitLevel::Partial);
+        let ok = HabitEntry::log(&habit, day, 90.0, "", Utc::now()).unwrap();
+        assert!(ok.completed);
+        let too_much = HabitEntry::log(&habit, day, 150.0, "", Utc::now()).unwrap();
+        assert!(!too_much.completed);
     }
 }

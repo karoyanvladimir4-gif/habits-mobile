@@ -213,10 +213,10 @@ export component HabitForm inherits Rectangle {
 
                     FieldLabel { text: I18n.k082; }
                     ChoiceWrap {
-                        options: [I18n.k083, I18n.k084, I18n.k085, I18n.k086, "Числа месяца"];
-                        current: AppState.new-habit-schedule == 0 ? I18n.k083 : (AppState.new-habit-schedule == 1 ? I18n.k084 : (AppState.new-habit-schedule == 2 ? I18n.k085 : (AppState.new-habit-schedule == 3 ? I18n.k086 : "Числа месяца")));
+                        options: [I18n.k083, I18n.k084, I18n.k085, I18n.k086, "Числа месяца", "Раз в месяц", "N-й день недели"];
+                        current: AppState.new-habit-schedule == 0 ? I18n.k083 : (AppState.new-habit-schedule == 1 ? I18n.k084 : (AppState.new-habit-schedule == 2 ? I18n.k085 : (AppState.new-habit-schedule == 3 ? I18n.k086 : (AppState.new-habit-schedule == 4 ? "Числа месяца" : (AppState.new-habit-schedule == 5 ? "Раз в месяц" : "N-й день недели")))));
                         picked(option) => {
-                            AppState.new-habit-schedule = option == I18n.k083 ? 0 : (option == I18n.k084 ? 1 : (option == I18n.k085 ? 2 : (option == I18n.k086 ? 3 : 4)));
+                            AppState.new-habit-schedule = option == I18n.k083 ? 0 : (option == I18n.k084 ? 1 : (option == I18n.k085 ? 2 : (option == I18n.k086 ? 3 : (option == "Числа месяца" ? 4 : (option == "Раз в месяц" ? 5 : 6)))));
                             Actions.preview-habit-schedule();
                         }
                     }
@@ -270,6 +270,30 @@ export component HabitForm inherits Rectangle {
                         }
                     }
 
+                    if AppState.new-habit-schedule == 5 : VerticalLayout {
+                        spacing: 4px;
+                        FieldLabel { text: "Сколько раз в месяц (1–31)"; }
+                        TextField {
+                            text <=> AppState.new-habit-number;
+                            placeholder: "4";
+                            input-kind: 1;
+                            a11y: "Количество раз в месяц";
+                            edited => { Actions.preview-habit-schedule(); }
+                        }
+                    }
+
+                    if AppState.new-habit-schedule == 6 : VerticalLayout {
+                        spacing: 4px;
+                        FieldLabel { text: "Порядок и день недели: «1, 0» — первый понедельник, «-1, 4» — последняя пятница"; }
+                        TextField {
+                            text <=> AppState.new-habit-number;
+                            placeholder: "1, 0";
+                            input-kind: 1;
+                            a11y: "Порядковый номер и день недели (0 — понедельник … 6 — воскресенье)";
+                            edited => { Actions.preview-habit-schedule(); }
+                        }
+                    }
+
                     // Live schedule preview: the next due dates for the chosen
                     // rule, so a new habit cannot be saved with a surprising
                     // schedule.
@@ -307,6 +331,13 @@ export component HabitForm inherits Rectangle {
                             compact: true;
                             clicked => { Actions.toggle-habit-negative(); }
                         }
+                    }
+                    if !AppState.new-habit-negative : WideButton {
+                        horizontal-stretch: 1;
+                        label: AppState.new-habit-at-most ? "Цель-лимит: не больше указанного — вкл" : "Цель-лимит: не больше указанного (экран, сладкое)";
+                        kind: AppState.new-habit-at-most ? 0 : 1;
+                        compact: true;
+                        clicked => { Actions.toggle-habit-at-most(); }
                     }
 
                     // Linked next habit: after completing this one the Today

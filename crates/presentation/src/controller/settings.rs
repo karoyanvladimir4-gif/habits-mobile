@@ -174,6 +174,219 @@ impl AppController {
             let this = Rc::clone(self);
             actions.on_replay_onboarding(move || this.replay_onboarding());
         }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_simple_mode(move || {
+                this.commit_settings_change(|settings| {
+                    settings.simple_mode = !settings.simple_mode;
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_amoled(move || {
+                this.commit_settings_change(|settings| settings.amoled = !settings.amoled);
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_high_contrast(move || {
+                this.commit_settings_change(|settings| {
+                    settings.high_contrast = !settings.high_contrast;
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_timer_auto_break(move || {
+                this.commit_settings_change(|settings| {
+                    settings.timer_auto_start_break = !settings.timer_auto_start_break;
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_timer_auto_work(move || {
+                this.commit_settings_change(|settings| {
+                    settings.timer_auto_start_work = !settings.timer_auto_start_work;
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_quiet_hours(move || {
+                this.commit_settings_change(|settings| {
+                    settings.notifications.quiet_hours_enabled =
+                        !settings.notifications.quiet_hours_enabled;
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_warm_texts(move || {
+                this.commit_settings_change(|settings| {
+                    settings.notifications.warm_texts = !settings.notifications.warm_texts;
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_hide_lock_content(move || {
+                this.commit_settings_change(|settings| {
+                    settings.notifications.hide_content_on_lock_screen =
+                        !settings.notifications.hide_content_on_lock_screen;
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_journal_focus(move || {
+                this.commit_settings_change(|settings| {
+                    settings.journal_settings.focus_mode = !settings.journal_settings.focus_mode;
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_journal_mood_chips(move || {
+                this.commit_settings_change(|settings| {
+                    settings.journal_settings.mood_chips = !settings.journal_settings.mood_chips;
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_privacy_recents(move || {
+                this.commit_settings_change(|settings| {
+                    settings.privacy_protect_recents = !settings.privacy_protect_recents;
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_evening_ritual(move || {
+                this.commit_settings_change(|settings| {
+                    settings.sleep.evening_ritual = !settings.sleep.evening_ritual;
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_set_day_start(move |hour| {
+                let hour = hour.clamp(0, 6);
+                this.commit_settings_change(|settings| {
+                    settings.day_start_hour = u8::try_from(hour).unwrap_or(0);
+                });
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_wipe_all_data(move || this.wipe_all_data());
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_haptics(move || {
+                this.commit_settings_change(|settings| settings.haptics = !settings.haptics);
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_toggle_sounds(move || {
+                this.commit_settings_change(|settings| settings.sounds = !settings.sounds);
+            });
+        }
+        {
+            let this = Rc::clone(self);
+            actions.on_share_latest_export(move || this.share_latest_export());
+        }
+        actions.on_open_notification_settings(crate::android_native::open_notification_settings);
+    }
+
+    /// Permanently erases every user record after the confirmation word and
+    /// removes local backups, then returns to the first-launch onboarding.
+    fn wipe_all_data(&self) {
+        let Some(ui) = self.ui() else {
+            return;
+        };
+        let typed = ui
+            .global::<AppState>()
+            .get_wipe_confirm_text()
+            .trim()
+            .to_uppercase();
+        if typed != "СТЕРЕТЬ" && typed != "ERASE" {
+            fail(
+                &ui,
+                "Чтобы удалить все данные, введите слово СТЕРЕТЬ (или ERASE).",
+            );
+            return;
+        }
+        if let Err(error) = self.services.db.wipe_all_data() {
+            fail(&ui, format!("Не удалось удалить данные: {error}"));
+            return;
+        }
+        // Remove local backup files as well: backups belong to the erased data.
+        for directory in [self.backup_dir(), self.encrypted_dir()] {
+            if let Ok(entries) = std::fs::read_dir(&directory) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+            }
+        }
+        let defaults = AppSettings::default();
+        let _ = self.services.settings.save(&defaults);
+        {
+            let today = self.today();
+            let mut internal = self.state.borrow_mut();
+            internal.settings = defaults.clone();
+            internal.insights_period = defaults.insights_period;
+            internal.review_week_start = week_start_date(today, defaults.week_starts_on);
+            internal.calendar_data = None;
+            internal.calendar_filter = None;
+            internal.detail_habit = None;
+            internal.habit_selection.clear();
+            internal.habit_selection_mode = false;
+            internal.undo = None;
+            internal.journal_tag_filter.clear();
+            internal.journal_search.clear();
+            internal.selected_day = today;
+            internal.journal_date = today;
+        }
+        ui.global::<AppState>().set_wipe_confirm_text("".into());
+        apply_features(&ui, &defaults);
+        let dark = self.state.borrow().system_dark;
+        apply_appearance(&ui, &defaults, dark);
+        self.refresh_settings();
+        self.show_page(0);
+        if !defaults.onboarding_done {
+            self.show_onboarding();
+        }
+        toast(&ui, "Все данные удалены", false);
+    }
+
+    /// Persists a small boolean/number setting, re-applies behaviour and
+    /// republishes the settings UI fields immediately.
+    pub(super) fn commit_settings_change(&self, mutate: impl FnOnce(&mut AppSettings)) {
+        let Some(ui) = self.ui() else {
+            return;
+        };
+        match self.update_settings(mutate) {
+            Ok(settings) => {
+                apply_features(&ui, &settings);
+                let dark = self.state.borrow().system_dark;
+                apply_appearance(&ui, &settings, dark);
+                self.refresh_prefs_fields(&ui, &settings);
+                if ui.global::<AppState>().get_page() == 0 {
+                    self.refresh_today();
+                } else {
+                    self.refresh_today_home_only();
+                }
+                toast(&ui, "Настройка сохранена", false);
+            }
+            Err(error) => fail(&ui, error.user_message()),
+        }
     }
 
     pub(super) fn refresh_settings(&self) {
@@ -464,9 +677,16 @@ impl AppController {
             Ok(settings) => {
                 ui.global::<AppState>()
                     .set_settings_notifications(settings.notifications_enabled);
+                if settings.notifications_enabled
+                    && crate::android_native::is_android()
+                    && !crate::android_native::has_notification_permission()
+                {
+                    crate::android_native::request_notification_permission();
+                }
                 self.refresh_prefs_fields(&ui, &settings);
                 self.refresh_sleep_settings_fields(&ui, &settings);
                 self.refresh_today_if_visible(&ui);
+                self.sync_native_reminders_if_changed();
             }
             Err(error) => fail(&ui, error.user_message()),
         }
@@ -807,15 +1027,41 @@ impl AppController {
     /// `<exports>/import/` (visible over USB / file manager on Android).
     /// Everything is validated before writing; the summary is shown in a toast
     /// and stored in the Data section.
-    fn import_data(&self) {
+    pub(super) fn import_data(&self) {
         let Some(ui) = self.ui() else {
             return;
         };
         let directory = self.services.exports_dir.join("import");
         let json_path = directory.join("habits-import.json");
         let csv_path = directory.join("habits.csv");
+        if !json_path.exists() && !csv_path.exists() && crate::android_native::is_android() {
+            let _ = std::fs::create_dir_all(&directory);
+            crate::android_native::open_import_picker(directory.to_string_lossy().as_ref());
+            return;
+        }
         let mut parts: Vec<String> = Vec::new();
         let today = self.today();
+        // Safety snapshot before any mass import: even a valid import can be
+        // rolled back if its result is not what the user expected.
+        if json_path.exists() || csv_path.exists() {
+            let use_case = BackupUseCase::new(Arc::new(SqliteBackupService::new(
+                self.services.db.clone(),
+                self.backup_dir(),
+            )));
+            match use_case.create(Some("pre-import")) {
+                Ok(info) => tracing::info!(backup = %info.id, "pre-import safety snapshot created"),
+                Err(error) => {
+                    fail(
+                        &ui,
+                        format!(
+                            "Не удалось создать страховочную копию перед импортом: {}",
+                            error.user_message()
+                        ),
+                    );
+                    return;
+                }
+            }
+        }
         if json_path.exists() {
             let result = read_import_file(&json_path).and_then(|text| {
                 habits_application::import_json(&self.services.repos, &text, today)
@@ -973,12 +1219,76 @@ impl AppController {
         let written =
             std::fs::create_dir_all(&directory).and_then(|()| std::fs::write(&path, text));
         match written {
-            Ok(()) => toast(
-                &ui,
-                format!("Данные экспортированы: {}", path.display()),
-                false,
-            ),
+            Ok(()) => {
+                if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
+                    crate::android_native::save_export_file(path.to_string_lossy().as_ref(), name);
+                }
+                toast(
+                    &ui,
+                    format!("Данные экспортированы: {}", path.display()),
+                    false,
+                );
+            }
             Err(error) => fail(&ui, format!("Не удалось сохранить экспорт: {error}")),
+        }
+    }
+
+    fn share_latest_export(&self) {
+        let Some(ui) = self.ui() else {
+            return;
+        };
+        let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+        for dir in [
+            self.services.exports_dir.clone(),
+            self.services.exports_dir.join("exports"),
+            self.services.exports_dir.join("reports"),
+            self.services.exports_dir.join("encrypted"),
+        ] {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
+                    continue;
+                };
+                if newest.as_ref().is_none_or(|(time, _)| modified > *time) {
+                    newest = Some((modified, path));
+                }
+            }
+        }
+        let Some((_, path)) = newest else {
+            fail(
+                &ui,
+                "Пока нет файлов экспорта или копий — сначала создайте экспорт.",
+            );
+            return;
+        };
+        let ext = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let mime = match ext.as_str() {
+            "json" => "application/json",
+            "csv" => "text/csv",
+            "ics" => "text/calendar",
+            "md" => "text/markdown",
+            "txt" => "text/plain",
+            "png" => "image/png",
+            "pdf" => "application/pdf",
+            _ => "application/octet-stream",
+        };
+        let title = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("Habits");
+        crate::android_native::share_file(path.to_string_lossy().as_ref(), mime, title);
+        if !crate::android_native::is_android() {
+            toast(&ui, format!("Файл для отправки: {}", path.display()), false);
         }
     }
 

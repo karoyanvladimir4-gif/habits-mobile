@@ -2,7 +2,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::error::DomainError;
-use crate::ids::TimeEntryId;
+use crate::ids::{HabitId, TimeEntryId};
 use crate::values::{Minutes, optional_text, validated_text};
 
 /// How a tracked activity contributed to the day.
@@ -47,6 +47,24 @@ pub struct TimeEntry {
     pub minutes: Minutes,
     pub note: String,
     pub created_at: DateTime<Utc>,
+    /// Last modification instant.
+    #[serde(default)]
+    pub updated_at: Option<DateTime<Utc>>,
+    /// Exact start instant, when known (for the day timeline and overlap checks).
+    #[serde(default)]
+    pub started_at: Option<DateTime<Utc>>,
+    /// Exact end instant, when known.
+    #[serde(default)]
+    pub ended_at: Option<DateTime<Utc>>,
+    /// Linked habit: finishing this activity can complete the habit.
+    #[serde(default)]
+    pub habit_id: Option<HabitId>,
+    /// Why the focus session was interrupted (optional).
+    #[serde(default)]
+    pub interruption_reason: String,
+    /// Optional project grouping several activities.
+    #[serde(default)]
+    pub project: String,
 }
 
 impl TimeEntry {
@@ -66,7 +84,41 @@ impl TimeEntry {
             minutes,
             note: optional_text(note, "note", 2_000)?,
             created_at,
+            updated_at: None,
+            started_at: None,
+            ended_at: None,
+            habit_id: None,
+            interruption_reason: String::new(),
+            project: String::new(),
         })
+    }
+
+    /// Applies optional time-entry metadata with validation.
+    pub fn set_context(
+        &mut self,
+        started_at: Option<DateTime<Utc>>,
+        ended_at: Option<DateTime<Utc>>,
+        habit_id: Option<HabitId>,
+        interruption_reason: &str,
+        project: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), DomainError> {
+        if let (Some(start), Some(end)) = (started_at, ended_at)
+            && end < start
+        {
+            return Err(DomainError::InvalidSetting(
+                "конец записи не может быть раньше начала".into(),
+            ));
+        }
+        let interruption_reason = optional_text(interruption_reason, "interruption", 120)?;
+        let project = optional_text(project, "project", 60)?;
+        self.started_at = started_at;
+        self.ended_at = ended_at;
+        self.habit_id = habit_id;
+        self.interruption_reason = interruption_reason;
+        self.project = project;
+        self.updated_at = Some(now);
+        Ok(())
     }
 
     /// Applies an edit while preserving the identity and creation time.
@@ -86,6 +138,22 @@ impl TimeEntry {
         self.minutes = minutes;
         self.note = note;
         Ok(())
+    }
+
+    /// Whether two tracked blocks overlap when both have exact times.
+    #[must_use]
+    pub fn overlaps(&self, other: &Self) -> bool {
+        match (
+            self.started_at,
+            self.ended_at,
+            other.started_at,
+            other.ended_at,
+        ) {
+            (Some(a_start), Some(a_end), Some(b_start), Some(b_end)) => {
+                a_start < b_end && b_start < a_end
+            }
+            _ => false,
+        }
     }
 }
 
@@ -116,6 +184,51 @@ mod tests {
                 Utc::now()
             )
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn context_and_overlap_are_validated() {
+        let date = NaiveDate::from_ymd_opt(2026, 2, 1).unwrap();
+        let now = Utc::now();
+        let mut a = TimeEntry::new(
+            date,
+            TimeCategory::Useful,
+            "Чтение",
+            Minutes::new(30).unwrap(),
+            "",
+            now,
+        )
+        .unwrap();
+        let start = now;
+        let end = now + chrono::TimeDelta::minutes(30);
+        a.set_context(Some(start), Some(end), None, "", "Учёба", now)
+            .unwrap();
+        assert_eq!(a.project, "Учёба");
+        assert_eq!(a.updated_at, Some(now));
+        let mut b = TimeEntry::new(
+            date,
+            TimeCategory::Useful,
+            "Письмо",
+            Minutes::new(30).unwrap(),
+            "",
+            now,
+        )
+        .unwrap();
+        b.set_context(
+            Some(now + chrono::TimeDelta::minutes(15)),
+            Some(now + chrono::TimeDelta::minutes(45)),
+            None,
+            "телефон",
+            "",
+            now,
+        )
+        .unwrap();
+        assert!(a.overlaps(&b));
+        // End before start is rejected.
+        assert!(
+            a.set_context(Some(end), Some(start), None, "", "", now)
+                .is_err()
         );
     }
 

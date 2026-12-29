@@ -2,7 +2,10 @@ use std::str::FromStr;
 
 use std::collections::BTreeMap;
 
-use habits_domain::habit::{Habit, HabitChange, HabitSubtask};
+use habits_domain::habit::{
+    Habit, HabitChange, HabitDirection, HabitReminder, HabitSchedule, HabitScheduleVersion,
+    HabitSubtask,
+};
 use habits_domain::ids::HabitId;
 use habits_domain::ports::{HabitRepository, RepoResult};
 use habits_domain::values::{HabitName, TargetAmount};
@@ -15,7 +18,9 @@ use crate::error::{conversion_error, data_error, invalid_data, map_sqlite_error}
 const COLUMNS: &str = "id, name, description, category, schedule_json, target, unit, color, \
                        reminder_time, created_at, archived_at, pinned, paused_until, goal_total, \
                        challenge_days, min_amount, stretch_amount, goal_deadline, sort_order, \
-                       negative, routine, subtasks_json, next_habit_id, weekday_targets_json, icon";
+                       negative, routine, subtasks_json, next_habit_id, weekday_targets_json, icon, \
+                       start_date, end_date, direction, motivation, cue, if_then, reminders_json, \
+                       updated_at";
 
 #[derive(Clone)]
 pub struct SqliteHabitRepository {
@@ -38,6 +43,12 @@ fn row_to_habit(row: &Row<'_>) -> rusqlite::Result<Habit> {
     let next_habit: Option<String> = row.get(22)?;
     let subtasks_json: String = row.get(21)?;
     let weekday_json: String = row.get(23)?;
+    let start_date: Option<String> = row.get(25)?;
+    let end_date: Option<String> = row.get(26)?;
+    let direction: String = row.get(27)?;
+    let reminders_json: String = row.get(31)?;
+    let updated_at: Option<String> = row.get(32)?;
+    let created_at = codec::instant_from_db(&row.get::<_, String>(9)?).map_err(conversion_error)?;
     Ok(Habit {
         id: HabitId::from_str(&row.get::<_, String>(0)?).map_err(conversion_error)?,
         name: HabitName::new(row.get::<_, String>(1)?).map_err(conversion_error)?,
@@ -80,7 +91,26 @@ fn row_to_habit(row: &Row<'_>) -> rusqlite::Result<Habit> {
             &weekday_json,
         )
         .map_err(conversion_error)?,
-        created_at: codec::instant_from_db(&row.get::<_, String>(9)?).map_err(conversion_error)?,
+        start_date: start_date
+            .map(|value| codec::date_from_db(&value))
+            .transpose()
+            .map_err(conversion_error)?,
+        end_date: end_date
+            .map(|value| codec::date_from_db(&value))
+            .transpose()
+            .map_err(conversion_error)?,
+        direction: HabitDirection::parse(&direction),
+        motivation: row.get(28)?,
+        cue: row.get(29)?,
+        if_then: row.get(30)?,
+        reminders: serde_json::from_str::<Vec<HabitReminder>>(&reminders_json)
+            .map_err(conversion_error)?,
+        created_at,
+        updated_at: updated_at
+            .map(|value| codec::instant_from_db(&value))
+            .transpose()
+            .map_err(conversion_error)?
+            .unwrap_or(created_at),
         archived_at: archived_at
             .map(|value| codec::instant_from_db(&value))
             .transpose()
@@ -96,9 +126,12 @@ impl HabitRepository for SqliteHabitRepository {
                                      unit, color, reminder_time, created_at, archived_at, pinned,
                                      paused_until, goal_total, challenge_days, min_amount,
                                      stretch_amount, goal_deadline, sort_order, negative, routine,
-                                     subtasks_json, next_habit_id, weekday_targets_json, icon)
+                                     subtasks_json, next_habit_id, weekday_targets_json, icon,
+                                     start_date, end_date, direction, motivation, cue, if_then,
+                                     reminders_json, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                         ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+                         ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29,
+                         ?30, ?31, ?32, ?33)
                  ON CONFLICT(id) DO UPDATE SET
                      name = excluded.name,
                      description = excluded.description,
@@ -122,7 +155,15 @@ impl HabitRepository for SqliteHabitRepository {
                      routine = excluded.routine,
                      subtasks_json = excluded.subtasks_json,
                      next_habit_id = excluded.next_habit_id,
-                     weekday_targets_json = excluded.weekday_targets_json",
+                     weekday_targets_json = excluded.weekday_targets_json,
+                     start_date = excluded.start_date,
+                     end_date = excluded.end_date,
+                     direction = excluded.direction,
+                     motivation = excluded.motivation,
+                     cue = excluded.cue,
+                     if_then = excluded.if_then,
+                     reminders_json = excluded.reminders_json,
+                     updated_at = excluded.updated_at",
                 params![
                     habit.id.to_string(),
                     habit.name.as_str(),
@@ -149,6 +190,14 @@ impl HabitRepository for SqliteHabitRepository {
                     habit.next_habit_id.map(|id| id.to_string()),
                     serde_json::to_string(&habit.weekday_targets).map_err(data_error)?,
                     i64::from(habit.icon),
+                    habit.start_date.map(codec::date_to_db),
+                    habit.end_date.map(codec::date_to_db),
+                    habit.direction.as_str(),
+                    habit.motivation,
+                    habit.cue,
+                    habit.if_then,
+                    serde_json::to_string(&habit.reminders).map_err(data_error)?,
+                    codec::instant_to_db(habit.updated_at),
                 ],
             )
             .map_err(map_sqlite_error)?;
@@ -190,7 +239,7 @@ impl HabitRepository for SqliteHabitRepository {
         self.db.with_connection(|conn| {
             let changed = conn
                 .execute(
-                    "UPDATE habits SET archived_at = ?2 WHERE id = ?1",
+                    "UPDATE habits SET archived_at = ?2, updated_at = ?2 WHERE id = ?1",
                     params![id.to_string(), codec::instant_to_db(archived_at)],
                 )
                 .map_err(map_sqlite_error)?;
@@ -303,6 +352,76 @@ impl HabitRepository for SqliteHabitRepository {
                 });
             }
             Ok(changes)
+        })
+    }
+
+    fn record_schedule(
+        &self,
+        habit_id: HabitId,
+        schedule: &HabitSchedule,
+        valid_from: chrono::NaiveDate,
+    ) -> RepoResult<()> {
+        self.db.with_connection(|conn| {
+            let from = codec::date_to_db(valid_from);
+            let json = serde_json::to_string(schedule).map_err(data_error)?;
+            // Same start date: replace the open version in place.
+            let updated = conn
+                .execute(
+                    "UPDATE habit_schedules SET schedule_json = ?3
+                     WHERE habit_id = ?1 AND valid_from = ?2 AND valid_to IS NULL",
+                    params![habit_id.to_string(), from, json],
+                )
+                .map_err(map_sqlite_error)?;
+            if updated == 0 {
+                conn.execute(
+                    "UPDATE habit_schedules SET valid_to = date(?2, '-1 day')
+                     WHERE habit_id = ?1 AND valid_to IS NULL AND valid_from < ?2",
+                    params![habit_id.to_string(), from],
+                )
+                .map_err(map_sqlite_error)?;
+                conn.execute(
+                    "INSERT INTO habit_schedules (habit_id, schedule_json, valid_from, valid_to)
+                     VALUES (?1, ?2, ?3, NULL)",
+                    params![habit_id.to_string(), json, from],
+                )
+                .map_err(map_sqlite_error)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn schedule_versions(&self, habit_id: HabitId) -> RepoResult<Vec<HabitScheduleVersion>> {
+        self.db.with_connection(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT schedule_json, valid_from, valid_to
+                     FROM habit_schedules
+                     WHERE habit_id = ?1
+                     ORDER BY valid_from, id",
+                )
+                .map_err(map_sqlite_error)?;
+            let rows = statement
+                .query_map(params![habit_id.to_string()], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })
+                .map_err(map_sqlite_error)?;
+            let mut versions = Vec::new();
+            for row in rows {
+                let (schedule_json, from, to) = row.map_err(map_sqlite_error)?;
+                versions.push(HabitScheduleVersion {
+                    schedule: serde_json::from_str(&schedule_json).map_err(data_error)?,
+                    valid_from: codec::date_from_db(&from).map_err(data_error)?,
+                    valid_to: to
+                        .map(|value| codec::date_from_db(&value))
+                        .transpose()
+                        .map_err(data_error)?,
+                });
+            }
+            Ok(versions)
         })
     }
 }

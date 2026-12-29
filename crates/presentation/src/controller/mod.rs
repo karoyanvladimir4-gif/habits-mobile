@@ -59,6 +59,8 @@ pub struct AppController {
     /// Single background worker for analytics: newer requests replace pending
     /// ones, so rapid period switches never pile up threads or stale work.
     analytics_worker: RefCell<Option<insights::AnalyticsWorker>>,
+    /// Last JSON sent to the Android alarm scheduler (avoids redundant JNI).
+    native_reminders_snapshot: RefCell<String>,
 }
 
 /// What the "Отменить" button in the toast will restore.
@@ -122,6 +124,9 @@ struct UiState {
     ticks: u32,
     /// Device dark-mode flag reported by the UI (`Palette.dark-color-scheme`).
     system_dark: bool,
+    /// Logical "today" at the last tick, used to roll the UI over at midnight
+    /// (or at the configured day-start hour) without reopening the app.
+    current_day: NaiveDate,
 }
 
 impl AppController {
@@ -173,12 +178,14 @@ impl AppController {
                 undo: None,
                 ticks: 0,
                 system_dark: false,
+                current_day: today,
             }),
             analytics_generation: Arc::new(AtomicU64::new(0)),
             achievements_seen: Arc::new(std::sync::Mutex::new(None)),
             tick_timer: RefCell::new(None),
             last_overview: Arc::new(std::sync::Mutex::new(None)),
             analytics_worker: RefCell::new(None),
+            native_reminders_snapshot: RefCell::new(String::new()),
         })
     }
 
@@ -252,6 +259,16 @@ impl AppController {
         if !settings.onboarding_done {
             self.show_onboarding();
         }
+        // Native platform integration: ask for notification permission once,
+        // restore the foreground timer notification and publish the schedule.
+        if settings.notifications_enabled
+            && crate::android_native::is_android()
+            && !crate::android_native::has_notification_permission()
+        {
+            crate::android_native::request_notification_permission();
+        }
+        self.sync_native_reminders_if_changed();
+        self.sync_native_timer(settings.active_timer.as_ref());
 
         // Development aid for screenshots and manual QA; never in release builds.
         #[cfg(debug_assertions)]
@@ -422,6 +439,37 @@ impl AppController {
         if tick % 2 == 0 {
             self.autosave_habit_draft_if_needed();
         }
+        // Journal autosave: once a second while edited (debounce is natural
+        // because the dirty flag only flips on real changes).
+        self.autosave_journal_if_dirty();
+        if tick % 2 == 0 {
+            self.process_native_events();
+            self.process_picker_result();
+        }
+        if tick % 30 == 0 {
+            self.sync_native_reminders_if_changed();
+        }
+        // Midnight / day-start rollover: refresh the open screen when the
+        // logical date changes under the user.
+        let now_day = self.today();
+        let previous_day = self.state.borrow().current_day;
+        if now_day != previous_day {
+            self.state.borrow_mut().current_day = now_day;
+            if let Some(ui) = self.ui() {
+                self.refresh_header(&ui);
+                let page = ui.global::<AppState>().get_page();
+                match page {
+                    0 => self.refresh_today(),
+                    1 => self.refresh_habits(),
+                    2 => self.refresh_calendar(),
+                    3 => self.refresh_journal(),
+                    4 => self.refresh_insights(),
+                    7 => self.refresh_review(),
+                    _ => {}
+                }
+                toast(&ui, "Наступил новый день — экран обновлён", false);
+            }
+        }
     }
 
     /// Human label for the running timer and whether a pomodoro has finished.
@@ -435,14 +483,31 @@ impl AppController {
         };
         let elapsed = (now - timer.started_at).num_seconds().max(0);
         if timer.pomodoro {
-            let pomodoro_minutes = i64::from(self.state.borrow().settings.pomodoro_minutes.max(1));
-            let remaining = pomodoro_minutes * 60 - elapsed;
+            let settings = self.state.borrow().settings.clone();
+            let (phase_minutes, phase_label, done_label) = match timer.phase {
+                habits_domain::settings::TimerPhase::Work => (
+                    i64::from(settings.pomodoro_minutes.max(1)),
+                    "Помидор",
+                    "Помидор завершён",
+                ),
+                habits_domain::settings::TimerPhase::Break => (
+                    i64::from(settings.pomodoro_break_minutes.max(1)),
+                    "Перерыв",
+                    "Перерыв завершён",
+                ),
+                habits_domain::settings::TimerPhase::LongBreak => (
+                    i64::from(settings.timer_long_break_minutes.max(1)),
+                    "Длинный перерыв",
+                    "Длинный перерыв завершён",
+                ),
+            };
+            let remaining = phase_minutes * 60 - elapsed;
             if remaining <= 0 && timer.paused_at.is_none() {
-                return ("Помидор завершён".to_owned(), true);
+                return (done_label.to_owned(), true);
             }
             let remaining = remaining.max(0);
             let label = format!(
-                "{}:{:02} · Помидор · {}",
+                "{}:{:02} · {phase_label} · {}",
                 remaining / 60,
                 remaining % 60,
                 timer.activity
@@ -470,23 +535,288 @@ impl AppController {
             return;
         };
         let settings = self.state.borrow().settings.clone();
-        let minutes = settings.pomodoro_minutes.clamp(5, 120);
+        let now = self.services.clock.now_utc();
+        let work_minutes = settings.pomodoro_minutes.clamp(5, 120);
         let break_minutes = settings.pomodoro_break_minutes.clamp(1, 60);
-        let logged =
-            self.services
-                .time
-                .log_time(timer.date, timer.category, &timer.activity, minutes, "");
-        if let Err(error) = logged {
-            fail(&ui, error.user_message());
+        let long_break_minutes = settings.timer_long_break_minutes.clamp(5, 60);
+        let cycles_target = settings.timer_cycles_before_long_break.max(1);
+        let message: String;
+        match timer.phase {
+            habits_domain::settings::TimerPhase::Work => {
+                let logged = self.services.time.log_time_detailed(
+                    timer.date,
+                    timer.category,
+                    &timer.activity,
+                    work_minutes,
+                    "",
+                    Some(timer.started_at),
+                    Some(now),
+                    timer.habit_id,
+                    "",
+                    &timer.project,
+                );
+                if let Err(error) = logged {
+                    fail(&ui, error.user_message());
+                }
+                // A timer started from a habit completes it automatically.
+                if let Some(habit_id) = timer.habit_id
+                    && let Err(error) = self
+                        .services
+                        .habits
+                        .log_habit(habit_id, timer.date, None, "")
+                {
+                    tracing::warn!(%error, "timer could not complete linked habit");
+                }
+                let next_cycle = timer.cycle.saturating_add(1);
+                let long = next_cycle >= u16::from(cycles_target);
+                let next_phase = if long {
+                    habits_domain::settings::TimerPhase::LongBreak
+                } else {
+                    habits_domain::settings::TimerPhase::Break
+                };
+                let phase_minutes = if long {
+                    long_break_minutes
+                } else {
+                    break_minutes
+                };
+                if settings.timer_auto_start_break {
+                    let mut next = timer.clone();
+                    next.phase = next_phase;
+                    next.started_at = now;
+                    next.paused_at = None;
+                    next.category = habits_domain::time_entry::TimeCategory::Neutral;
+                    next.cycle = if long { 0 } else { next_cycle };
+                    let _ = self.update_settings(|s| s.active_timer = Some(next));
+                    message = format!(
+                        "Помидор завершён. Начат {} на {phase_minutes} мин.",
+                        next_phase.as_str()
+                    );
+                } else {
+                    let _ = self.update_settings(|s| s.active_timer = None);
+                    message = format!("Помидор завершён. Сделайте перерыв {phase_minutes} мин.");
+                }
+            }
+            habits_domain::settings::TimerPhase::Break
+            | habits_domain::settings::TimerPhase::LongBreak => {
+                if settings.timer_auto_start_work {
+                    let mut next = timer.clone();
+                    next.phase = habits_domain::settings::TimerPhase::Work;
+                    next.started_at = now;
+                    next.paused_at = None;
+                    next.category = habits_domain::time_entry::TimeCategory::Useful;
+                    let _ = self.update_settings(|s| s.active_timer = Some(next));
+                    message = "Перерыв завершён. Начата новая рабочая фаза.".to_owned();
+                } else {
+                    let _ = self.update_settings(|s| s.active_timer = None);
+                    message = "Перерыв завершён. Можно начинать следующий помидор.".to_owned();
+                }
+            }
         }
-        let _ = self.update_settings(|settings| settings.active_timer = None);
-        toast(
-            &ui,
-            format!("Помидор завершён. Сделайте перерыв {break_minutes} мин."),
-            false,
-        );
+        let active = self.state.borrow().settings.active_timer.clone();
+        self.sync_native_timer(active.as_ref());
+        self.feedback(true, false);
+        toast(&ui, &message, false);
         if ui.global::<AppState>().get_page() == 0 {
             self.refresh_today();
+        }
+    }
+
+    /// Short haptic/sound feedback respecting the user's preferences.
+    pub(super) fn feedback(&self, success: bool, strong: bool) {
+        let settings = self.state.borrow().settings.clone();
+        if settings.haptics {
+            crate::android_native::haptic(strong);
+        }
+        if success && settings.sounds {
+            crate::android_native::play_tone(true);
+        }
+    }
+
+    /// Recomputes the 14-day native reminder schedule and pushes it to the
+    /// Android `AlarmManager` only when it actually changed.
+    pub(super) fn sync_native_reminders_if_changed(&self) {
+        let Ok(items) = self
+            .services
+            .reminders
+            .upcoming_schedule(self.local_now(), 14)
+        else {
+            return;
+        };
+        let Ok(json) = serde_json::to_string(&items) else {
+            return;
+        };
+        let mut snapshot = self.native_reminders_snapshot.borrow_mut();
+        if *snapshot != json {
+            crate::android_native::schedule_reminders(&json);
+            *snapshot = json;
+        }
+    }
+
+    /// Updates the Android foreground timer notification and keep-screen-on.
+    pub(super) fn sync_native_timer(&self, timer: Option<&ActiveTimer>) {
+        let Some(timer) = timer else {
+            crate::android_native::stop_focus_timer();
+            crate::android_native::set_keep_screen_on(false);
+            return;
+        };
+        let settings = self.state.borrow().settings.clone();
+        let started_ms = timer.started_at.timestamp_millis();
+        let ends_ms = if timer.pomodoro && timer.paused_at.is_none() {
+            let minutes = match timer.phase {
+                habits_domain::settings::TimerPhase::Work => settings.pomodoro_minutes.max(1),
+                habits_domain::settings::TimerPhase::Break => {
+                    settings.pomodoro_break_minutes.max(1)
+                }
+                habits_domain::settings::TimerPhase::LongBreak => {
+                    settings.timer_long_break_minutes.max(5)
+                }
+            };
+            started_ms + i64::from(minutes) * 60_000
+        } else {
+            0
+        };
+        crate::android_native::start_focus_timer(
+            &timer.activity,
+            timer.phase.as_str(),
+            started_ms,
+            ends_ms,
+            timer.pomodoro,
+        );
+        crate::android_native::set_keep_screen_on(
+            settings.keep_screen_on_focus && timer.paused_at.is_none(),
+        );
+    }
+
+    /// Applies actions performed from notification buttons and the widget.
+    pub(super) fn process_native_events(&self) {
+        let raw = crate::android_native::consume_pending_actions();
+        if raw.is_empty() {
+            return;
+        }
+        let mut refresh = false;
+        let mut toast_text: Option<String> = None;
+        for line in raw.lines() {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            let Some(action) = value.get("action").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            match action {
+                "start_timer" => self.start_native_focus_timer(),
+                "stop_timer" => self.stop_timer(),
+                "quick_note" => self.open_quick_panel(),
+                "complete" | "toggle" => {
+                    refresh = true;
+                    toast_text = Some("Привычка отмечена из уведомления".to_owned());
+                }
+                "add1" => {
+                    refresh = true;
+                    toast_text = Some("Добавлена одна единица из уведомления".to_owned());
+                }
+                "skip" => {
+                    refresh = true;
+                    toast_text = Some("День пропущен из уведомления".to_owned());
+                }
+                _ => {}
+            }
+        }
+        if !refresh {
+            return;
+        }
+        {
+            let mut state = self.state.borrow_mut();
+            state.calendar_data = None;
+            state.detail_habit = None;
+        }
+        if let Some(ui) = self.ui() {
+            match ui.global::<AppState>().get_page() {
+                0 => self.refresh_today(),
+                1 => self.refresh_habits(),
+                2 => self.refresh_calendar(),
+                3 => self.refresh_journal(),
+                4 => self.refresh_insights(),
+                7 => self.refresh_review(),
+                _ => {}
+            }
+            if let Some(text) = toast_text {
+                toast(&ui, text, false);
+            }
+        }
+    }
+
+    fn start_native_focus_timer(&self) {
+        if self.state.borrow().settings.active_timer.is_some() {
+            return;
+        }
+        let settings = self.state.borrow().settings.clone();
+        let timer = ActiveTimer {
+            activity: "Фокус".to_owned(),
+            category: habits_domain::time_entry::TimeCategory::Useful,
+            started_at: self.services.clock.now_utc(),
+            date: self.today(),
+            paused_at: None,
+            pomodoro: settings.pomodoro && settings.features.pomodoro,
+            habit_id: None,
+            phase: habits_domain::settings::TimerPhase::Work,
+            cycle: 0,
+            project: String::new(),
+        };
+        if self
+            .update_settings(|value| value.active_timer = Some(timer.clone()))
+            .is_ok()
+        {
+            self.sync_native_timer(Some(&timer));
+            if let Some(ui) = self.ui()
+                && ui.global::<AppState>().get_page() == 0
+            {
+                self.refresh_today();
+            }
+        }
+    }
+
+    /// Consumes the result of a Storage Access Framework picker and imports
+    /// the selected file (copying it to the existing import folder first).
+    pub(super) fn process_picker_result(&self) {
+        let result = crate::android_native::consume_picker_result();
+        if result.is_empty() {
+            return;
+        }
+        let Some(ui) = self.ui() else {
+            return;
+        };
+        if let Some(rest) = result.strip_prefix("OK\n") {
+            let source = PathBuf::from(rest.trim());
+            let directory = self.services.exports_dir.join("import");
+            if let Err(error) = std::fs::create_dir_all(&directory) {
+                fail(&ui, format!("Не удалось открыть папку импорта: {error}"));
+                return;
+            }
+            let is_csv = source
+                .extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"));
+            let target_name = if is_csv {
+                "habits.csv"
+            } else {
+                "habits-import.json"
+            };
+            let target = directory.join(target_name);
+            if source != target
+                && let Err(error) = std::fs::rename(&source, &target)
+                    .or_else(|_| std::fs::copy(&source, &target).map(|_| ()))
+            {
+                fail(
+                    &ui,
+                    format!("Не удалось подготовить файл к импорту: {error}"),
+                );
+                return;
+            }
+            self.import_data();
+        } else if let Some(rest) = result.strip_prefix("ERROR\n") {
+            fail(&ui, format!("Не удалось выбрать файл: {}", rest.trim()));
+        } else if result.starts_with("SAVED\n") {
+            toast(&ui, "Файл сохранён в выбранное место", false);
         }
     }
 
@@ -626,27 +956,24 @@ impl AppController {
     /// Current local date. A fixed time zone chosen in settings overrides the
     /// device time zone so dates and reminders follow the user's preference.
     pub(super) fn today(&self) -> NaiveDate {
-        let offset = self.state.borrow().settings.timezone_offset_minutes;
-        match offset.and_then(|minutes| FixedOffset::east_opt(minutes * 60)) {
-            Some(zone) => self
-                .services
-                .clock
-                .now_utc()
-                .with_timezone(&zone)
-                .date_naive(),
-            None => self.services.clock.today(),
-        }
+        let settings = self.state.borrow().settings.clone();
+        let now_local = self.local_now_with_offset(settings.timezone_offset_minutes);
+        settings.logical_date(now_local.naive_local())
     }
 
-    /// Current local timestamp honouring the time-zone preference.
-    pub(super) fn local_now(&self) -> DateTime<FixedOffset> {
-        let offset = self.state.borrow().settings.timezone_offset_minutes;
+    fn local_now_with_offset(&self, offset: Option<i32>) -> DateTime<FixedOffset> {
         if let Some(zone) = offset.and_then(|minutes| FixedOffset::east_opt(minutes * 60)) {
             self.services.clock.now_utc().with_timezone(&zone)
         } else {
             let local = Local::now();
             self.services.clock.now_utc().with_timezone(local.offset())
         }
+    }
+
+    /// Current local timestamp honouring the time-zone preference.
+    pub(super) fn local_now(&self) -> DateTime<FixedOffset> {
+        let offset = self.state.borrow().settings.timezone_offset_minutes;
+        self.local_now_with_offset(offset)
     }
 
     pub(super) fn week_start(&self) -> DayOfWeek {

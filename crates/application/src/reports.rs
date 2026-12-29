@@ -140,6 +140,7 @@ pub fn render_markdown(overview: &InsightsOverview) -> String {
                 match stat.streak_unit {
                     habits_domain::streak::StreakUnit::Days => " дн.",
                     habits_domain::streak::StreakUnit::Weeks => " нед.",
+                    habits_domain::streak::StreakUnit::Months => " мес.",
                 }
             ));
         }
@@ -368,6 +369,10 @@ mod tests {
                 wake_mean_minutes: None,
                 wake_stddev_minutes: None,
                 consistency_score: None,
+                average_actual_duration_minutes: None,
+                average_efficiency_percent: None,
+                average_latency_minutes: None,
+                total_awakenings: 0,
             },
             time: TimeDistribution::default(),
             productivity_average: Some(72.0),
@@ -396,6 +401,10 @@ mod tests {
             year_activity: Vec::new(),
             best_time_of_day: None,
             missed_habits: Vec::new(),
+            sleep_productivity_pairs: 0,
+            mood_productivity_pairs: 0,
+            sleep_correlation_confidence: String::new(),
+            key_findings: Vec::new(),
         }
     }
 

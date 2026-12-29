@@ -118,6 +118,65 @@ export component GeneralSection inherits VerticalLayout {
             checked: AppState.settings-compact-cards;
             toggled => { Actions.toggle-compact-cards(); }
         }
+        ToggleRow {
+            title: "Простой режим";
+            hint: "Оставить только «Сегодня», «Привычки» и настройки — для первого знакомства без перегруза.";
+            checked: AppState.settings-simple-mode;
+            toggled => { Actions.toggle-simple-mode(); }
+        }
+
+        Divider {}
+
+        FieldLabel { text: "Начало дня"; }
+        SegChips {
+            options: ["00:00", "02:00", "04:00", "06:00"];
+            current: AppState.settings-day-start <= 0 ? 0 : (AppState.settings-day-start <= 2 ? 1 : (AppState.settings-day-start <= 4 ? 2 : 3));
+            picked(index) => { Actions.set-day-start(index * 2); }
+        }
+        CardHint {
+            text: "Отметки и записи раньше этого часа относятся к предыдущему дню — удобно, если вы ложитесь после полуночи.";
+        }
+    }
+
+    Card {
+        spacing: 4px;
+        CardHeading { text: "Дневник и фокус"; }
+        ToggleRow {
+            title: "Режим письма без отвлечений";
+            hint: "В дневнике скрываются второстепенные поля, остаётся текст и счётчик.";
+            checked: AppState.settings-journal-focus;
+            toggled => { Actions.toggle-journal-focus(); }
+        }
+        ToggleRow {
+            title: "Чипы эмоций в дневнике";
+            hint: "Дополнительные оттенки настроения: спокойствие, радость, тревога.";
+            checked: AppState.settings-journal-mood-chips;
+            toggled => { Actions.toggle-journal-mood-chips(); }
+        }
+        ToggleRow {
+            title: "Автопереход фаз помидора";
+            hint: "После работы автоматически запускать перерыв, а после перерыва — новую рабочую фазу.";
+            checked: AppState.settings-timer-auto-break;
+            toggled => { Actions.toggle-timer-auto-break(); }
+        }
+        ToggleRow {
+            title: "Автозапуск работы после перерыва";
+            hint: "Новая рабочая фаза помидора начнётся сама, когда перерыв закончился.";
+            checked: AppState.settings-timer-auto-work;
+            toggled => { Actions.toggle-timer-auto-work(); }
+        }
+        ToggleRow {
+            title: "Вечерний ритуал сна";
+            hint: "Показывать чек-лист вечерних привычек перед сном.";
+            checked: AppState.settings-evening-ritual;
+            toggled => { Actions.toggle-evening-ritual(); }
+        }
+        ToggleRow {
+            title: "Защита в списке недавних";
+            hint: "Скрывать превью приложения в переключателе недавних задач.";
+            checked: AppState.settings-privacy-recents;
+            toggled => { Actions.toggle-privacy-recents(); }
+        }
     }
 
     Card {
@@ -137,28 +196,19 @@ export component GeneralSection inherits VerticalLayout {
 
         CardHeading { text: "Отклик устройства"; }
         CardHint {
-            text: "Приложение работает полностью офлайн и не запрашивает системных разрешений Android, поэтому вибрация, звуки и тактильный отклик недоступны. Эти переключатели честно отключены и ничего не имитируют.";
+            text: "Короткий тактильный отклик и звук выполнения работают без лишних разрешений; в беззвучном режиме звук не играет.";
         }
         ToggleRow {
-            title: "Вибрация";
-            hint: "Требует системного разрешения — приложение его не запрашивает.";
-            checked: false;
-            enabled: false;
-            toggled => { }
+            title: "Тактильный отклик";
+            hint: "Лёгкая вибрация при отметках и нажатиях таймера.";
+            checked: AppState.settings-haptics;
+            toggled => { Actions.toggle-haptics(); }
         }
         ToggleRow {
-            title: "Звуки интерфейса";
-            hint: "В офлайн-сборке нет звуковых ресурсов.";
-            checked: false;
-            enabled: false;
-            toggled => { }
-        }
-        ToggleRow {
-            title: "Тактильная обратная связь";
-            hint: "Недоступна без системного вибромотора и разрешений.";
-            checked: false;
-            enabled: false;
-            toggled => { }
+            title: "Звуки выполнения и таймера";
+            hint: "Короткий сигнал при выполнении и завершении таймера.";
+            checked: AppState.settings-sounds;
+            toggled => { Actions.toggle-sounds(); }
         }
     }
 

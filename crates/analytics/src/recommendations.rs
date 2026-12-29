@@ -221,6 +221,10 @@ mod tests {
                 wake_mean_minutes: Some(7.0 * 60.0),
                 wake_stddev_minutes: Some(20.0),
                 consistency_score: Some(80.0),
+                average_actual_duration_minutes: Some(345.0),
+                average_efficiency_percent: Some(92.0),
+                average_latency_minutes: Some(15.0),
+                total_awakenings: 1,
             },
             ..base_context()
         };

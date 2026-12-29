@@ -736,9 +736,21 @@ fn populate_insights(
     } else {
         format!("ночей: {}", overview.sleep.nights)
     };
-    let correlation = overview
-        .sleep_productivity_correlation
-        .map_or_else(|| "мало данных".to_owned(), |r| format!("r = {r:.2}"));
+    let correlation = if overview.sleep_productivity_pairs
+        < u32::try_from(habits_analytics::correlation::MIN_CORRELATION_PAIRS).unwrap_or(14)
+    {
+        format!("мало данных (дней: {})", overview.sleep_productivity_pairs)
+    } else {
+        overview.sleep_productivity_correlation.map_or_else(
+            || "мало данных".to_owned(),
+            |r| {
+                format!(
+                    "r = {r:.2} · дней: {} · {}",
+                    overview.sleep_productivity_pairs, overview.sleep_correlation_confidence
+                )
+            },
+        )
+    };
 
     // ---- key metrics: only for enabled modules ---------------------------
     let habit_pct = if overview.expected_entries > 0.0 {
@@ -798,15 +810,18 @@ fn populate_insights(
     }
     state.set_insight_metrics(ModelRc::new(VecModel::from(metrics)));
     state.set_insight_metrics_more(ModelRc::new(VecModel::from(Vec::<InsightMetric>::new())));
-    state.set_insights_summary(
-        format!(
-            "{} – {} · привычек: {}",
-            format::short_date_ru(overview.range.start()),
-            format::short_date_ru(overview.range.end()),
-            overview.active_habits
-        )
-        .into(),
+    let mut summary = format!(
+        "{} – {} · привычек: {}",
+        format::short_date_ru(overview.range.start()),
+        format::short_date_ru(overview.range.end()),
+        overview.active_habits
     );
+    for finding in &overview.key_findings {
+        summary.push('\n');
+        summary.push_str("• ");
+        summary.push_str(finding);
+    }
+    state.set_insights_summary(summary.into());
 
     // ---- best time & misses ------------------------------------------------
     let best_time_text = match &overview.best_time_of_day {
@@ -1005,8 +1020,23 @@ fn populate_insights(
         {
             sleep_parts.push(format!("стабильность {score:.0}/100"));
         }
-        if let Some(r) = overview.sleep_productivity_correlation {
-            sleep_parts.push(format!("связь с фокусом r = {r:.2}"));
+        if let Some(actual) = overview.sleep.average_actual_duration_minutes
+            && sleep_settings.show_latency
+            && actual.is_finite()
+        {
+            sleep_parts.push(format!(
+                "фактически во сне {}",
+                format_minutes(actual.round().max(0.0) as u32)
+            ));
+        }
+        if overview.sleep_productivity_pairs
+            >= u32::try_from(habits_analytics::correlation::MIN_CORRELATION_PAIRS).unwrap_or(14)
+            && let Some(r) = overview.sleep_productivity_correlation
+        {
+            sleep_parts.push(format!(
+                "связано в ваших данных: сон и фокус r = {r:.2} (дней: {}, {})",
+                overview.sleep_productivity_pairs, overview.sleep_correlation_confidence
+            ));
         }
         state.set_insight_sleep_stats(sleep_parts.join(" · ").into());
         state.set_insight_sleep_average(sleep_value.clone().into());
@@ -1020,7 +1050,7 @@ fn populate_insights(
         let regularity = |stddev: Option<f64>| -> (String, String) {
             match stddev {
                 Some(value) => (
-                    format!("±{value:.0} мин"),
+                    habits_analytics::sleep_stats::regularity_phrase(value),
                     format!(
                         "Отклонение от среднего · оценка стабильности {:.0}/100",
                         (100.0 * (-value / 60.0).exp()).clamp(0.0, 100.0)
@@ -1212,13 +1242,23 @@ fn populate_rhythm(
         ));
     }
     if features.journal {
-        highlights.push(match overview.mood_productivity_correlation {
-            Some(r) => format!("Настроение и фокус: r = {r:.2}"),
-            None => {
-                "Настроение и фокус: мало данных — оценивайте настроение в дневнике минимум 3 дня."
-                    .to_owned()
-            }
-        });
+        if overview.mood_productivity_pairs
+            < u32::try_from(habits_analytics::correlation::MIN_CORRELATION_PAIRS).unwrap_or(14)
+        {
+            highlights.push(format!(
+                "Настроение и фокус: мало данных (дней с оценкой: {}) — связь показывается от {} дней.",
+                overview.mood_productivity_pairs,
+                habits_analytics::correlation::MIN_CORRELATION_PAIRS
+            ));
+        } else {
+            highlights.push(match overview.mood_productivity_correlation {
+                Some(r) => format!(
+                    "Связано в ваших данных: настроение и фокус r = {r:.2} (дней: {})",
+                    overview.mood_productivity_pairs
+                ),
+                None => "Настроение и фокус: связь не выражена.".to_owned(),
+            });
+        }
     }
     state.set_insight_highlights(highlights.join("  ·  ").into());
 }

@@ -7,7 +7,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 
 use crate::error::RepositoryError;
-use crate::habit::{Habit, HabitChange};
+use crate::habit::{Habit, HabitChange, HabitSchedule, HabitScheduleVersion};
 use crate::habit_entry::HabitEntry;
 use crate::ids::{HabitId, NotificationId, SleepRecordId, TimeEntryId};
 use crate::journal::JournalEntry;
@@ -39,6 +39,23 @@ pub trait HabitRepository: Send + Sync {
 
     /// Most recent changes first, up to `limit` entries.
     fn history_for_habit(&self, _habit_id: HabitId, _limit: usize) -> RepoResult<Vec<HabitChange>> {
+        Ok(Vec::new())
+    }
+
+    /// Stores a new versioned schedule starting at `valid_from` and closes the
+    /// previous open version the day before. Adapters without versioning keep
+    /// the default no-op.
+    fn record_schedule(
+        &self,
+        _habit_id: HabitId,
+        _schedule: &HabitSchedule,
+        _valid_from: NaiveDate,
+    ) -> RepoResult<()> {
+        Ok(())
+    }
+
+    /// All schedule versions of a habit, oldest first.
+    fn schedule_versions(&self, _habit_id: HabitId) -> RepoResult<Vec<HabitScheduleVersion>> {
         Ok(Vec::new())
     }
 }
@@ -92,6 +109,11 @@ pub trait NotificationRepository: Send + Sync {
     fn pending(&self, now: DateTime<Utc>, limit: usize) -> RepoResult<Vec<Notification>>;
     fn mark_shown(&self, id: NotificationId, shown_at: DateTime<Utc>) -> RepoResult<()>;
     fn prune_shown_before(&self, cutoff: DateTime<Utc>) -> RepoResult<usize>;
+    /// How many notifications were scheduled at or after `since` (used for the
+    /// daily limit). Adapters without this information report zero.
+    fn count_since(&self, _since: DateTime<Utc>) -> RepoResult<u32> {
+        Ok(0)
+    }
 }
 
 /// Source of the current time. Injected so that business logic is testable.

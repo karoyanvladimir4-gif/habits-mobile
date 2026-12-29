@@ -378,40 +378,36 @@ impl AppController {
                     None => (format!("Цель {target} · пока нет записи"), false),
                 }
             };
-            // History of the last 14 days is used for consistency, debt, charts.
-            sleep_history = DateRange::new(today - chrono::Days::new(13), today)
+            // History of the last 30 days covers consistency, the rolling debt
+            // window (7–30 days) and charts.
+            sleep_history = DateRange::new(today - chrono::Days::new(29), today)
                 .ok()
                 .and_then(|range| self.services.sleep.history(range).ok())
                 .unwrap_or_default();
             let consistency = sleep_stats(&sleep_history).consistency_score;
-            let week_cutoff = today - chrono::Days::new(6);
-            let recent_nights: Vec<_> = sleep_history
-                .iter()
-                .filter(|record| {
-                    record.kind == SleepKind::Night
-                        && record.date >= week_cutoff
-                        && record.date <= today
-                })
-                .collect();
-            if goal > 0 && recent_nights.len() >= 3 {
-                let total: i64 = recent_nights
-                    .iter()
-                    .map(|record| i64::from(record.duration_minutes()))
-                    .sum();
-                let target = i64::from(goal) * i64::try_from(recent_nights.len()).unwrap_or(0);
-                let diff = total - target;
-                let label = if diff < 0 {
-                    format!(
-                        "Недосып за 7 дней: {}",
-                        format::duration_ru(u32::try_from(-diff).unwrap_or(0))
-                    )
+            if goal > 0 {
+                let days = settings.sleep.rolling_debt_days.clamp(7, 30);
+                if let Some(debt) = habits_analytics::sleep_stats::rolling_sleep_debt(
+                    &sleep_history,
+                    today,
+                    days,
+                    goal,
+                ) {
+                    let label = if debt > 0 {
+                        format!(
+                            "Недосып за {days} дн.: {}",
+                            format::duration_ru(u32::try_from(debt).unwrap_or(0))
+                        )
+                    } else {
+                        format!(
+                            "Запас сна за {days} дн.: +{}",
+                            format::duration_ru(u32::try_from(-debt).unwrap_or(0))
+                        )
+                    };
+                    state.set_sleep_debt_label(label.into());
                 } else {
-                    format!(
-                        "Запас сна за 7 дней: +{}",
-                        format::duration_ru(u32::try_from(diff).unwrap_or(0))
-                    )
-                };
-                state.set_sleep_debt_label(label.into());
+                    state.set_sleep_debt_label("".into());
+                }
             } else {
                 state.set_sleep_debt_label("".into());
             }
@@ -427,14 +423,23 @@ impl AppController {
                     state.set_sleep_wake(
                         format::datetime_hm(&record.wake_time, settings.time_format).into(),
                     );
-                    state.set_sleep_window_label(
-                        format!(
-                            "{} – {}",
-                            format::datetime_hm(&record.bedtime, settings.time_format),
-                            format::datetime_hm(&record.wake_time, settings.time_format)
-                        )
-                        .into(),
+                    let mut window_label = format!(
+                        "{} – {}",
+                        format::datetime_hm(&record.bedtime, settings.time_format),
+                        format::datetime_hm(&record.wake_time, settings.time_format)
                     );
+                    if settings.sleep.show_latency && record.latency_minutes > 0 {
+                        window_label.push_str(&format!(
+                            " · засыпание {} мин · эффективность {:.0}%",
+                            record.latency_minutes,
+                            record.efficiency_percent()
+                        ));
+                    }
+                    if settings.sleep.show_factors && !record.factors.is_empty() {
+                        window_label
+                            .push_str(&format!(" · факторы: {}", record.factors.join(", ")));
+                    }
+                    state.set_sleep_window_label(window_label.into());
                     state.set_sleep_consistency(
                         consistency
                             .map_or_else(
@@ -735,11 +740,39 @@ impl AppController {
 
         // "Daily goals reached" notification (deduplicated per period).
         if state.get_home_daily_goals_pct() >= 100 {
-            let _ = self.services.reminders.notify_goal_reached(
-                self.local_now(),
-                "Все дневные цели на сегодня выполнены. Отличный ритм!",
-            );
+            let message = "Все дневные цели на сегодня выполнены. Отличный ритм!";
+            if let Ok(true) = self
+                .services
+                .reminders
+                .notify_goal_reached(self.local_now(), message)
+                && crate::android_native::has_notification_permission()
+            {
+                crate::android_native::show_event_notification(
+                    "daily-goals",
+                    "Дневные цели выполнены",
+                    message,
+                );
+            }
         }
+
+        // Publish today's habits to the Android home-screen widgets.
+        let widget_rows: Vec<serde_json::Value> = board
+            .iter()
+            .map(|item| {
+                serde_json::json!({
+                    "id": item.habit.id.to_string(),
+                    "name": item.habit.name.as_str(),
+                    "done": item.is_completed(),
+                })
+            })
+            .collect();
+        let widget_json = serde_json::to_string(&widget_rows).unwrap_or_else(|_| "[]".to_owned());
+        let small_text = format!(
+            "{} · {}",
+            state.get_habits_summary(),
+            state.get_sleep_last_night()
+        );
+        crate::android_native::set_widget_data(&widget_json, &small_text);
 
         self.refresh_notifications(&ui);
     }
@@ -837,6 +870,7 @@ impl AppController {
                 } else {
                     format!("{name}: отметка снята")
                 };
+                self.feedback(completed, false);
                 self.remember_habit_undo(habit_id, today, previous, &ui, &message);
                 self.refresh_today();
             }
@@ -878,6 +912,7 @@ impl AppController {
                         ""
                     }
                 );
+                self.feedback(entry.completed, false);
                 self.remember_habit_undo(habit_id, today, previous, &ui, message.trim());
                 self.refresh_today();
             }
@@ -905,6 +940,7 @@ impl AppController {
             .flatten();
         match self.services.habits.decrement_habit(habit_id, today) {
             Ok(_) => {
+                self.feedback(false, false);
                 self.remember_habit_undo(habit_id, today, previous, &ui, "Количество уменьшено");
                 self.refresh_today();
             }
@@ -940,6 +976,7 @@ impl AppController {
                         .get_habit(habit_id)
                         .map_or_else(|_| String::new(), |habit| habit.unit.clone())
                 );
+                self.feedback(false, false);
                 self.remember_habit_undo(habit_id, today, previous, &ui, message.trim());
                 self.refresh_today();
             }
@@ -978,6 +1015,7 @@ impl AppController {
             .log_habit(habit_id, today, Some(1.0), "")
         {
             Ok(_) => {
+                self.feedback(false, true);
                 self.remember_habit_undo(
                     habit_id,
                     today,
@@ -1398,7 +1436,7 @@ impl AppController {
         }
     }
 
-    fn open_quick_panel(&self) {
+    pub(super) fn open_quick_panel(&self) {
         let Some(ui) = self.ui() else {
             return;
         };
@@ -1511,6 +1549,10 @@ impl AppController {
             _ => TimeCategory::Useful,
         };
         let timer = ActiveTimer {
+            habit_id: None,
+            phase: habits_domain::settings::TimerPhase::Work,
+            cycle: 0,
+            project: String::new(),
             activity,
             category,
             started_at: self.services.clock.now_utc(),
@@ -1521,8 +1563,10 @@ impl AppController {
                 settings.pomodoro && settings.features.pomodoro
             },
         };
-        match self.update_settings(|settings| settings.active_timer = Some(timer)) {
+        match self.update_settings(|settings| settings.active_timer = Some(timer.clone())) {
             Ok(_) => {
+                self.sync_native_timer(Some(&timer));
+                self.feedback(false, false);
                 toast(&ui, "Таймер запущен", false);
                 self.refresh_today();
             }
@@ -1542,7 +1586,11 @@ impl AppController {
                 timer.paused_at = Some(now);
             }
         }) {
-            Ok(_) => self.refresh_today(),
+            Ok(_) => {
+                let timer = self.state.borrow().settings.active_timer.clone();
+                self.sync_native_timer(timer.as_ref());
+                self.refresh_today();
+            }
             Err(error) => fail(&ui, error.user_message()),
         }
     }
@@ -1560,7 +1608,11 @@ impl AppController {
                 timer.started_at += pause;
             }
         }) {
-            Ok(_) => self.refresh_today(),
+            Ok(_) => {
+                let timer = self.state.borrow().settings.active_timer.clone();
+                self.sync_native_timer(timer.as_ref());
+                self.refresh_today();
+            }
             Err(error) => fail(&ui, error.user_message()),
         }
     }
@@ -1592,7 +1644,7 @@ impl AppController {
         }
     }
 
-    fn stop_timer(&self) {
+    pub(super) fn stop_timer(&self) {
         let Some(ui) = self.ui() else {
             return;
         };
@@ -1606,16 +1658,33 @@ impl AppController {
         let minutes = u32::try_from((elapsed + 59) / 60)
             .unwrap_or(1)
             .clamp(1, 1440);
-        match self
-            .services
-            .time
-            .log_time(timer.date, timer.category, &timer.activity, minutes, "")
-        {
+        let logged = self.services.time.log_timer_session(
+            timer.date,
+            timer.category,
+            &timer.activity,
+            minutes,
+            timer.started_at,
+            end,
+            timer.habit_id,
+            &timer.project,
+        );
+        match logged {
             Ok(entry) => {
+                if let Some(habit_id) = timer.habit_id
+                    && timer.phase == habits_domain::settings::TimerPhase::Work
+                {
+                    // Auto-complete the linked habit for the session's date.
+                    let _ = self
+                        .services
+                        .habits
+                        .log_habit(habit_id, timer.date, None, "");
+                }
                 if let Err(error) = self.update_settings(|settings| settings.active_timer = None) {
                     fail(&ui, error.user_message());
                     return;
                 }
+                self.sync_native_timer(None);
+                self.feedback(true, false);
                 toast(
                     &ui,
                     format!(
@@ -1636,7 +1705,10 @@ impl AppController {
             return;
         };
         match self.update_settings(|settings| settings.active_timer = None) {
-            Ok(_) => self.refresh_today(),
+            Ok(_) => {
+                self.sync_native_timer(None);
+                self.refresh_today();
+            }
             Err(error) => fail(&ui, error.user_message()),
         }
     }

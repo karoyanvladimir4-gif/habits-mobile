@@ -371,6 +371,114 @@ mod tests {
     }
 
     #[test]
+    fn v7_data_survives_upgrade_to_v8_with_safe_defaults() {
+        let mut conn = memory();
+        migrate_to(&mut conn, 7).unwrap();
+        conn.execute(
+            "INSERT INTO habits (id, name, schedule_json, target, created_at, reminder_time, icon)
+             VALUES ('h1', 'Вода', '{\"type\":\"daily\"}', 8.0, '2026-01-01T10:00:00Z', '09:00:00', 3)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO habit_entries (id, habit_id, entry_date, amount, target_snapshot, completed, logged_at)
+             VALUES ('e1', 'h1', '2026-01-02', 8.0, 8.0, 1, '2026-01-02T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sleep_records (id, sleep_date, kind, bedtime, wake_time, quality)
+             VALUES ('s1', '2026-01-02', 'night', '2026-01-01T23:00:00+03:00', '2026-01-02T07:00:00+03:00', 4)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO time_entries (id, entry_date, category, activity, minutes, created_at)
+             VALUES ('t1', '2026-01-02', 'useful', 'Чтение', 30, '2026-01-02T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO journal_entries (id, entry_date, content, created_at, updated_at)
+             VALUES ('j1', '2026-01-02', 'Текст', '2026-01-02T10:00:00Z', '2026-01-02T10:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        migrate_to(&mut conn, 8).unwrap();
+
+        let (updated_at, direction, reminders, motivation): (Option<String>, String, String, String) =
+            conn.query_row(
+                "SELECT updated_at, direction, reminders_json, motivation FROM habits WHERE id = 'h1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(updated_at.as_deref(), Some("2026-01-01T10:00:00Z"));
+        assert_eq!(direction, "at_least");
+        assert_eq!(reminders, "[]");
+        assert_eq!(motivation, "");
+        let (entry_updated, difficulty, events): (Option<String>, Option<i64>, String) = conn
+            .query_row(
+                "SELECT updated_at, difficulty, events_json FROM habit_entries WHERE id = 'e1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(entry_updated.as_deref(), Some("2026-01-02T10:00:00Z"));
+        assert_eq!(difficulty, None);
+        assert_eq!(events, "[]");
+        let (latency, factors): (i64, String) = conn
+            .query_row(
+                "SELECT latency_minutes, factors_json FROM sleep_records WHERE id = 's1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((latency, factors.as_str()), (0, "[]"));
+        let (project, interruption): (String, String) = conn
+            .query_row(
+                "SELECT project, interruption_reason FROM time_entries WHERE id = 't1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((project.as_str(), interruption.as_str()), ("", ""));
+        let (mood_tags, entry_time): (String, Option<String>) = conn
+            .query_row(
+                "SELECT mood_tags_json, entry_time FROM journal_entries WHERE id = 'j1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((mood_tags.as_str(), entry_time), ("[]", None));
+        // Existing habits get their first schedule version backfilled.
+        let versions: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM habit_schedules WHERE habit_id = 'h1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(versions, 1);
+        // CHECK constraints protect the new columns.
+        assert!(
+            conn.execute(
+                "UPDATE habits SET direction = 'sideways' WHERE id = 'h1'",
+                []
+            )
+            .is_err()
+        );
+        assert!(
+            conn.execute(
+                "UPDATE sleep_records SET latency_minutes = 999 WHERE id = 's1'",
+                []
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn newer_schema_is_rejected() {
         let mut conn = memory();
         conn.pragma_update(None, "user_version", 99).unwrap();

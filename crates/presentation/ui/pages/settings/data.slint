@@ -183,6 +183,13 @@ export component DataSection inherits VerticalLayout {
             compact: true;
             clicked => { Actions.export-all-data(); }
         }
+        WideButton {
+            horizontal-stretch: 1;
+            label: "Поделиться последним экспортом или копией";
+            kind: 1;
+            compact: true;
+            clicked => { Actions.share-latest-export(); }
+        }
         CardHint { text: I18n.k278; }
         WideButton {
             horizontal-stretch: 1;
@@ -206,7 +213,7 @@ export component DataSection inherits VerticalLayout {
 
         CardHeading { text: "Импорт с проверкой данных"; }
         CardHint {
-            text: "Положите habits-import.json (полный экспорт) или habits.csv (отметки привычек) в папку import рядом с экспортом и нажмите «Импортировать». Файл сначала проверяется целиком; при ошибке база не меняется.";
+            text: "Нажмите «Импортировать» и выберите habits-import.json (полный экспорт) или habits.csv (отметки привычек) через системный файловый менеджер. На компьютере можно положить файл в папку import рядом с экспортом. Файл сначала проверяется целиком; при ошибке база не меняется, перед импортом создаётся страховочная копия.";
         }
         WideButton {
             horizontal-stretch: 1;
@@ -252,6 +259,27 @@ export component DataSection inherits VerticalLayout {
             font-size: 10px * Theme.font-scale;
             wrap: word-wrap;
             preferred-width: 0px;
+        }
+    }
+
+    // ---- danger zone: permanently erase everything ------------------------
+    Card {
+        spacing: 8px;
+        CardHeading { text: "Удалить все данные"; }
+        CardHint {
+            text: "Необратимо удаляет привычки, историю, сон, время, дневник, настройки и резервные копии. Сначала сделайте экспорт. Для подтверждения введите слово СТЕРЕТЬ.";
+        }
+        TextField {
+            text <=> AppState.wipe-confirm-text;
+            placeholder: "СТЕРЕТЬ";
+            a11y: "Слово подтверждения для удаления всех данных";
+        }
+        WideButton {
+            horizontal-stretch: 1;
+            label: "Стереть всё навсегда";
+            kind: 0;
+            compact: true;
+            clicked => { Actions.wipe-all-data(); }
         }
     }
 

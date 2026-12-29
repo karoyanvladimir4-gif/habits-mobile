@@ -29,6 +29,60 @@ pub const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 /// Largest total number of records accepted in one import.
 pub const MAX_IMPORT_RECORDS: usize = 200_000;
 
+/// Which sections of the export to include. Everything is on by default;
+/// unchecking a section removes it from the JSON document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct ExportSelection {
+    pub settings: bool,
+    pub habits: bool,
+    pub habit_entries: bool,
+    pub sleep_records: bool,
+    pub time_entries: bool,
+    pub journal_entries: bool,
+}
+
+impl Default for ExportSelection {
+    fn default() -> Self {
+        Self {
+            settings: true,
+            habits: true,
+            habit_entries: true,
+            sleep_records: true,
+            time_entries: true,
+            journal_entries: true,
+        }
+    }
+}
+
+impl ExportSelection {
+    /// Only the diary section (useful for sharing a text backup).
+    #[must_use]
+    pub const fn journal_only() -> Self {
+        Self {
+            settings: false,
+            habits: false,
+            habit_entries: false,
+            sleep_records: false,
+            time_entries: false,
+            journal_entries: true,
+        }
+    }
+
+    /// Habits with their entries and settings, without personal modules.
+    #[must_use]
+    pub const fn habits_only() -> Self {
+        Self {
+            settings: true,
+            habits: true,
+            habit_entries: true,
+            sleep_records: false,
+            time_entries: false,
+            journal_entries: false,
+        }
+    }
+}
+
 /// Collects every stored record into one pretty-printed JSON document.
 ///
 /// The history window starts at year 1 (not at some "recent" year), so records
@@ -38,19 +92,54 @@ pub fn export_json(
     settings: &AppSettings,
     today: NaiveDate,
 ) -> AppResult<String> {
+    export_json_selected(reads, settings, today, ExportSelection::default())
+}
+
+/// Selective export: only the checked sections are queried and written.
+pub fn export_json_selected(
+    reads: &ReadRepositories,
+    settings: &AppSettings,
+    today: NaiveDate,
+    selection: ExportSelection,
+) -> AppResult<String> {
+    use serde_json::Map;
     let start = NaiveDate::from_ymd_opt(1, 1, 1).unwrap_or(today);
     let range = DateRange::new(start, today)?;
-    let payload = json!({
-        "format": EXPORT_FORMAT,
-        "version": EXPORT_VERSION,
-        "exported_on": today.to_string(),
-        "settings": settings,
-        "habits": reads.habits.list(true)?,
-        "habit_entries": reads.habit_entries.list_between(range)?,
-        "sleep_records": reads.sleep.list_between(range)?,
-        "time_entries": reads.time_entries.list_between(range)?,
-        "journal_entries": reads.journal.list_between(range)?,
-    });
+    let mut map = Map::new();
+    map.insert("format".to_owned(), json!(EXPORT_FORMAT));
+    map.insert("version".to_owned(), json!(EXPORT_VERSION));
+    map.insert("exported_on".to_owned(), json!(today.to_string()));
+    if selection.settings {
+        map.insert("settings".to_owned(), json!(settings));
+    }
+    if selection.habits {
+        map.insert("habits".to_owned(), json!(reads.habits.list(true)?));
+    }
+    if selection.habit_entries {
+        map.insert(
+            "habit_entries".to_owned(),
+            json!(reads.habit_entries.list_between(range)?),
+        );
+    }
+    if selection.sleep_records {
+        map.insert(
+            "sleep_records".to_owned(),
+            json!(reads.sleep.list_between(range)?),
+        );
+    }
+    if selection.time_entries {
+        map.insert(
+            "time_entries".to_owned(),
+            json!(reads.time_entries.list_between(range)?),
+        );
+    }
+    if selection.journal_entries {
+        map.insert(
+            "journal_entries".to_owned(),
+            json!(reads.journal.list_between(range)?),
+        );
+    }
+    let payload = Value::Object(map);
     serde_json::to_string_pretty(&payload).map_err(|error| AppError::Report(error.to_string()))
 }
 
@@ -554,6 +643,7 @@ pub fn import_habits_csv(
         let skipped = matches!(cell(c_skipped), "1" | "true" | "TRUE" | "True");
         let completed = matches!(cell(c_completed), "1" | "true" | "TRUE" | "True");
         let note: String = cell(c_note).chars().take(2_000).collect();
+        let logged_at = chrono::Utc::now();
         pending.push(HabitEntry {
             id: HabitEntryId::new(),
             habit_id: habit.id,
@@ -563,7 +653,12 @@ pub fn import_habits_csv(
             completed: completed && !skipped,
             skipped,
             note,
-            logged_at: chrono::Utc::now(),
+            logged_at,
+            updated_at: logged_at,
+            difficulty: None,
+            skip_reason: String::new(),
+            timezone_offset_minutes: None,
+            events: Vec::new(),
         });
     }
     // One transaction for all valid rows: a storage failure cannot leave a
@@ -698,6 +793,19 @@ pub fn habits_ics(habits: &[habits_domain::habit::Habit], today: NaiveDate) -> S
                     today,
                     format!("RRULE:FREQ=MONTHLY;BYMONTHDAY={}", list.join(",")),
                 )
+            }
+            HabitSchedule::TimesPerMonth { times } => (
+                today,
+                format!("RRULE:FREQ=MONTHLY;COUNT={}", u32::from(*times) * 12),
+            ),
+            HabitSchedule::NthWeekdayOfMonth { ordinal, weekday } => {
+                let codes = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+                let by_day = if *ordinal == -1 {
+                    format!("-1{}", codes[weekday.index()])
+                } else {
+                    format!("{}{}", ordinal, codes[weekday.index()])
+                };
+                (today, format!("RRULE:FREQ=MONTHLY;BYDAY={by_day}"))
             }
         };
         let target = format!("{} {}", crate_number(habit.target.value()), habit.unit);
@@ -1062,5 +1170,49 @@ mod tests {
         assert!(ics.contains("SUMMARY:Чтение\\, вечером"));
         assert!(ics.contains("RRULE:FREQ=WEEKLY;BYDAY=MO"));
         assert!(ics.ends_with("END:VCALENDAR\r\n"));
+    }
+
+    #[test]
+    fn selective_export_omits_unchecked_sections() {
+        let habits = Arc::new(FakeHabitRepository::default());
+        let journal = Arc::new(FakeJournalRepository::default());
+        habits.habits.lock().unwrap().push(
+            Habit::new(
+                HabitName::new("Вода").unwrap(),
+                HabitSchedule::Daily,
+                TargetAmount::one(),
+                Utc.with_ymd_and_hms(2026, 1, 1, 9, 0, 0).unwrap(),
+            )
+            .unwrap(),
+        );
+        journal.entries.lock().unwrap().push(
+            JournalEntry::new(date(2026, 2, 1), "", "Личное", None, &[], Utc::now()).unwrap(),
+        );
+        let reads = ReadRepositories::new(
+            habits,
+            Arc::new(FakeHabitEntryRepository::default()),
+            Arc::new(FakeSleepRepository::default()),
+            Arc::new(FakeTimeEntryRepository::default()),
+            journal,
+        );
+        let text = export_json_selected(
+            &reads,
+            &AppSettings::default(),
+            date(2026, 2, 10),
+            ExportSelection::journal_only(),
+        )
+        .unwrap();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["format"], "habits-export");
+        assert!(value.get("journal_entries").is_some());
+        assert!(value.get("habits").is_none());
+        assert!(value.get("settings").is_none());
+        assert!(value.get("habit_entries").is_none());
+        // The selective file is still importable: missing sections are empty.
+        let (repos, _habits, _entries, journal, _settings) = writable_repos();
+        let summary = import_json(&repos, &text, date(2026, 2, 10)).unwrap();
+        assert_eq!(summary.journal_entries, 1);
+        assert_eq!(summary.habits, 0);
+        assert_eq!(journal.entries.lock().unwrap().len(), 1);
     }
 }

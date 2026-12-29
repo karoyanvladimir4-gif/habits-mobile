@@ -12,8 +12,8 @@ use crate::codec;
 use crate::db::SqliteDatabase;
 use crate::error::{conversion_error, data_error, invalid_data, map_sqlite_error};
 
-const COLUMNS: &str =
-    "id, entry_date, title, content, mood, tags, created_at, updated_at, energy, pinned";
+const COLUMNS: &str = "id, entry_date, title, content, mood, tags, created_at, updated_at, \
+                       energy, pinned, entry_time, mood_tags_json";
 
 #[derive(Clone)]
 pub struct SqliteJournalRepository {
@@ -47,6 +47,9 @@ fn row_to_journal(row: &Row<'_>) -> rusqlite::Result<JournalEntry> {
         tags: serde_json::from_str(&tags).map_err(conversion_error)?,
         created_at: codec::instant_from_db(&row.get::<_, String>(6)?).map_err(conversion_error)?,
         updated_at: codec::instant_from_db(&row.get::<_, String>(7)?).map_err(conversion_error)?,
+        entry_time: codec::optional_time_from_db(row.get(10)?).map_err(conversion_error)?,
+        mood_tags: serde_json::from_str::<Vec<String>>(&row.get::<_, String>(11)?)
+            .map_err(conversion_error)?,
     })
 }
 
@@ -55,8 +58,9 @@ impl JournalRepository for SqliteJournalRepository {
         self.db.with_connection(|conn| {
             conn.execute(
                 "INSERT INTO journal_entries
-                     (id, entry_date, title, content, mood, tags, created_at, updated_at, energy, pinned)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     (id, entry_date, title, content, mood, tags, created_at, updated_at, energy,
+                      pinned, entry_time, mood_tags_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(entry_date) DO UPDATE SET
                      title = excluded.title,
                      content = excluded.content,
@@ -64,7 +68,9 @@ impl JournalRepository for SqliteJournalRepository {
                      tags = excluded.tags,
                      updated_at = excluded.updated_at,
                      energy = excluded.energy,
-                     pinned = excluded.pinned",
+                     pinned = excluded.pinned,
+                     entry_time = excluded.entry_time,
+                     mood_tags_json = excluded.mood_tags_json",
                 params![
                     entry.id.to_string(),
                     codec::date_to_db(entry.date),
@@ -76,6 +82,8 @@ impl JournalRepository for SqliteJournalRepository {
                     codec::instant_to_db(entry.updated_at),
                     entry.energy.map(Rating::value),
                     i64::from(entry.pinned),
+                    codec::optional_time_to_db(entry.entry_time),
+                    serde_json::to_string(&entry.mood_tags).map_err(data_error)?,
                 ],
             )
             .map_err(map_sqlite_error)?;

@@ -17,6 +17,7 @@ use crate::habit::{Habit, HabitSchedule};
 pub enum StreakUnit {
     Days,
     Weeks,
+    Months,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -81,7 +82,73 @@ pub fn calculate_with_lapses(
         HabitSchedule::TimesPerWeek { times } => {
             weekly_streak(habit, completed_dates, today, week_start, times)
         }
+        HabitSchedule::TimesPerMonth { times } => {
+            monthly_streak(habit, completed_dates, today, times)
+        }
         _ => daily_streak(habit, completed_dates, skipped_dates, today),
+    }
+}
+
+fn start_of_month(date: NaiveDate) -> NaiveDate {
+    NaiveDate::from_ymd_opt(date.year(), date.month(), 1).unwrap_or(date)
+}
+
+fn next_month_start(date: NaiveDate) -> NaiveDate {
+    let (year, month) = if date.month() == 12 {
+        (date.year() + 1, 1)
+    } else {
+        (date.year(), date.month() + 1)
+    };
+    NaiveDate::from_ymd_opt(year, month, 1).unwrap_or(date)
+}
+
+fn monthly_streak(
+    habit: &Habit,
+    completed_dates: &BTreeSet<NaiveDate>,
+    today: NaiveDate,
+    quota: u8,
+) -> StreakSummary {
+    let creation = habit.created_at.date_naive();
+    if today < creation {
+        return StreakSummary::empty(StreakUnit::Months);
+    }
+    let quota = u32::from(quota);
+    let creation_month = start_of_month(creation);
+    let current_month = start_of_month(today);
+    let count_in_month = |month: NaiveDate| -> u32 {
+        let next = next_month_start(month);
+        completed_dates.range(month..next).count() as u32
+    };
+    let mut current = 0_u32;
+    let mut month = current_month;
+    if count_in_month(month) >= quota {
+        current += 1;
+    }
+    while month > creation_month {
+        let previous_last = month.pred_opt().unwrap_or(month);
+        month = start_of_month(previous_last);
+        if count_in_month(month) >= quota {
+            current += 1;
+        } else {
+            break;
+        }
+    }
+    let mut longest = 0_u32;
+    let mut run = 0_u32;
+    let mut month = creation_month;
+    while month <= current_month {
+        if count_in_month(month) >= quota {
+            run += 1;
+            longest = longest.max(run);
+        } else if month < current_month {
+            run = 0;
+        }
+        month = next_month_start(month);
+    }
+    StreakSummary {
+        current,
+        longest,
+        unit: Some(StreakUnit::Months),
     }
 }
 

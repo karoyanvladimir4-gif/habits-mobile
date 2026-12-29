@@ -367,6 +367,18 @@ export component AppearanceSection inherits VerticalLayout {
             checked: AppState.settings-energy-saving;
             toggled => { Actions.toggle-energy-saving(); }
         }
+        ToggleRow {
+            title: "AMOLED-чёрный";
+            hint: "В тёмной теме фон и панели становятся почти чисто чёрными — экономит батарею на OLED-экранах.";
+            checked: AppState.settings-amoled;
+            toggled => { Actions.toggle-amoled(); }
+        }
+        ToggleRow {
+            title: "Высокий контраст";
+            hint: "Усиливает текст и разделители для слабовидящих. Работает в светлой и тёмной темах.";
+            checked: AppState.settings-high-contrast;
+            toggled => { Actions.toggle-high-contrast(); }
+        }
         if AppState.settings-energy-saving : Text {
             text: "Энергосбережение включено: анимации и тени отключены.";
             color: Theme.muted;
