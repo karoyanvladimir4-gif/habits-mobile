@@ -1,0 +1,19 @@
+[package]
+name = "habits-application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Use cases and application services of the Habits application"
+
+[dependencies]
+habits-domain.workspace = true
+habits-analytics.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

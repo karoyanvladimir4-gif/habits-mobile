@@ -1,0 +1,166 @@
+import { I18n } from "../../i18n.slint";
+import { Theme } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { Actions } from "../../actions.slint";
+import { ActionButton, Card, ChoiceWrap, Divider, FieldLabel, WideButton } from "../../components.slint";
+import { CardHeading, CardHint, SectionReset, SectionTop, SegChips, ToggleRow } from "common.slint";
+
+export component GeneralSection inherits VerticalLayout {
+    spacing: 12px;
+
+    SectionTop {
+        title: "Дополнительные настройки";
+        hint: "Форматы времени и даты, часовой пояс, первый день недели, стартовая страница и поведение списков.";
+        pinned: AppState.settings-pin-general;
+        toggle-pin => { Actions.toggle-settings-pin("general"); }
+    }
+
+    Card {
+        spacing: 9px;
+
+        CardHeading { text: "Время и дата"; }
+        Text {
+            text: AppState.settings-now-preview;
+            color: Theme.accent-strong;
+            font-size: 13px * Theme.font-scale;
+            font-weight: 700;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+
+        FieldLabel { text: "Формат времени"; }
+        SegChips {
+            options: ["24 часа", "12 часов (AM/PM)"];
+            current: AppState.settings-time-format;
+            picked(index) => { Actions.set-time-format(index); }
+        }
+
+        FieldLabel { text: "Формат даты"; }
+        SegChips {
+            options: ["ДД.ММ.ГГГГ", "ГГГГ-ММ-ДД", "ММ/ДД/ГГГГ"];
+            current: AppState.settings-date-format;
+            picked(index) => { Actions.set-date-format(index); }
+        }
+
+        Divider {}
+
+        FieldLabel { text: "Часовой пояс"; }
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Text {
+                text: AppState.settings-timezone-label;
+                color: Theme.ink;
+                font-size: 14px * Theme.font-scale;
+                font-weight: 700;
+                horizontal-stretch: 1;
+            }
+            ActionButton {
+                label: "−";
+                a11y: "Часовой пояс на час назад";
+                kind: 1;
+                compact: true;
+                clicked => { Actions.step-timezone(-1); }
+            }
+            ActionButton {
+                label: "+";
+                a11y: "Часовой пояс на час вперёд";
+                kind: 1;
+                compact: true;
+                clicked => { Actions.step-timezone(1); }
+            }
+        }
+        if AppState.settings-timezone-custom : WideButton {
+            horizontal-stretch: 1;
+            label: "Вернуть системный часовой пояс";
+            kind: 1;
+            compact: true;
+            clicked => { Actions.reset-timezone(); }
+        }
+        CardHint {
+            text: "Влияет на дату «сегодня», напоминания, записи сна и границы дня в статистике. Системный пояс следует настройкам устройства.";
+        }
+    }
+
+    Card {
+        spacing: 6px;
+
+        CardHeading { text: "Первый день недели"; }
+        SegChips {
+            options: [I18n.k223, I18n.k224];
+            current: AppState.settings-week-start;
+            picked(index) => { Actions.set-week-start(index); }
+        }
+
+        Divider {}
+
+        FieldLabel { text: I18n.k213; }
+        ChoiceWrap {
+            options: [I18n.k214, I18n.k002, I18n.k107, I18n.k215, I18n.k199, I18n.k216, I18n.k217, I18n.k218, I18n.k219];
+            current: AppState.settings-start-page == -1 ? I18n.k214 : (AppState.settings-start-page == 0 ? I18n.k002 : (AppState.settings-start-page == 1 ? I18n.k107 : (AppState.settings-start-page == 2 ? I18n.k215 : (AppState.settings-start-page == 3 ? I18n.k199 : (AppState.settings-start-page == 4 ? I18n.k216 : (AppState.settings-start-page == 7 ? I18n.k217 : (AppState.settings-start-page == 6 ? I18n.k218 : I18n.k219)))))));
+            picked(option) => {
+                Actions.set-start-page(option == I18n.k214 ? -1 : (option == I18n.k002 ? 0 : (option == I18n.k107 ? 1 : (option == I18n.k215 ? 2 : (option == I18n.k199 ? 3 : (option == I18n.k216 ? 4 : (option == I18n.k217 ? 7 : (option == I18n.k218 ? 6 : 5))))))));
+            }
+        }
+        CardHint { text: "Скрытые разделы при запуске заменяются на «Сегодня»."; }
+
+        Divider {}
+
+        ToggleRow {
+            title: I18n.k233;
+            hint: I18n.k234;
+            checked: AppState.hide-completed;
+            toggled => { Actions.toggle-hide-completed(); }
+        }
+        ToggleRow {
+            title: "Компактные карточки привычек";
+            hint: "Меньше высоты и второстепенных деталей в списках — больше привычек на экране. Отдельные карточки главного экрана настраиваются в разделе «Главный экран».";
+            checked: AppState.settings-compact-cards;
+            toggled => { Actions.toggle-compact-cards(); }
+        }
+    }
+
+    Card {
+        spacing: 6px;
+
+        CardHeading { text: "Обновление статистики"; }
+        ToggleRow {
+            title: "Автоматически обновлять статистику";
+            hint: "Пересчитывать «Анализ» при открытии. Если выключено, данные обновляются кнопкой «Обновить» — это экономит заряд на слабых устройствах.";
+            checked: AppState.settings-auto-refresh;
+            toggled => { Actions.toggle-auto-refresh(); }
+        }
+    }
+
+    Card {
+        spacing: 4px;
+
+        CardHeading { text: "Отклик устройства"; }
+        CardHint {
+            text: "Приложение работает полностью офлайн и не запрашивает системных разрешений Android, поэтому вибрация, звуки и тактильный отклик недоступны. Эти переключатели честно отключены и ничего не имитируют.";
+        }
+        ToggleRow {
+            title: "Вибрация";
+            hint: "Требует системного разрешения — приложение его не запрашивает.";
+            checked: false;
+            enabled: false;
+            toggled => { }
+        }
+        ToggleRow {
+            title: "Звуки интерфейса";
+            hint: "В офлайн-сборке нет звуковых ресурсов.";
+            checked: false;
+            enabled: false;
+            toggled => { }
+        }
+        ToggleRow {
+            title: "Тактильная обратная связь";
+            hint: "Недоступна без системного вибромотора и разрешений.";
+            checked: false;
+            enabled: false;
+            toggled => { }
+        }
+    }
+
+    SectionReset { reset => { Actions.reset-settings-section("general"); } }
+}

@@ -1,0 +1,448 @@
+import { ScrollView } from "std-widgets.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { ActionButton, Card, Chip, ChoiceWrap, Divider, FieldLabel, Icon, SectionTitle, TextField, WideButton } from "../components.slint";
+import { SegChips } from "settings/common.slint";
+
+// Colour stamp for the habit form: rounded square, ink ring when selected.
+component ColorSwatch inherits Rectangle {
+    in property <color> tone;
+    in property <bool> selected: false;
+    callback picked();
+
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: transparent;
+    border-width: 2px;
+    border-color: root.selected ? Theme.ink : transparent;
+
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 22px;
+        height: 22px;
+        border-radius: 7px;
+        background: root.tone;
+    }
+
+    touch := TouchArea {
+        clicked => { root.picked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+// Icon selector tile: 0 renders a plain colour dot, 1..20 the authored icons.
+component IconChoice inherits Rectangle {
+    in property <int> icon-id: 0;
+    in property <bool> selected: false;
+    callback picked();
+
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: root.selected ? Theme.accent-soft : Theme.surface-alt;
+    border-width: 2px;
+    border-color: root.selected ? Theme.accent : transparent;
+
+    if root.icon-id > 0 : Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon: root.icon-id;
+        icon-size: 20px;
+        tint: root.selected ? Theme.accent-strong : Theme.ink;
+    }
+    if root.icon-id == 0 : Rectangle {
+        x: (parent.width - 9px) / 2;
+        y: (parent.height - 9px) / 2;
+        width: 9px;
+        height: 9px;
+        border-radius: 3px;
+        background: root.selected ? Theme.accent : Theme.muted;
+    }
+
+    touch := TouchArea {
+        clicked => { root.picked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+// Habit editor: a full-screen layer above the shell instead of a form buried at
+// the top of a scrolled list. Ink title bar, paper sheets with every field the
+// desktop version had, and the primary action pinned to the bottom edge so it
+// stays reachable above the on-screen keyboard.
+export component HabitForm inherits Rectangle {
+    background: Theme.paper;
+
+    VerticalLayout {
+        // ---- ink title bar -------------------------------------------------
+        Rectangle {
+            height: 68px;
+            background: Theme.masthead;
+
+            Text {
+                x: 18px;
+                y: 0;
+                width: parent.width - 18px - 112px;
+                height: 68px;
+                vertical-alignment: center;
+                text: AppState.habit-form-title;
+                color: Theme.masthead-ink;
+                font-size: 22px * Theme.font-scale;
+                font-weight: 800;
+                letter-spacing: -0.5px;
+                overflow: elide;
+            }
+            ActionButton {
+                x: parent.width - self.width - 12px;
+                y: 12px;
+                label: I18n.k043;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.cancel-habit(); }
+            }
+        }
+
+        // ---- scrollable fields ---------------------------------------------
+        ScrollView {
+            vertical-stretch: 1;
+            width: parent.width;
+            vertical-scrollbar-policy: always-on;
+
+            VerticalLayout {
+                alignment: start;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 18px;
+                spacing: 12px;
+
+                // ---- the essentials -----------------------------------------
+                Card {
+                    spacing: 8px;
+
+                    FieldLabel { text: I18n.k065; }
+                    TextField {
+                        text <=> AppState.new-habit-name;
+                        placeholder: I18n.k066;
+                    }
+
+                    FieldLabel { text: I18n.k074; }
+                    HorizontalLayout {
+                        spacing: 2px;
+                        cross-axis-alignment: center;
+                        // Swatches mirror HABIT_PALETTE (ember, moss, amber, slate, rose, plum).
+                        ColorSwatch { tone: #C0491F; selected: AppState.new-habit-color == 0; picked => { Actions.set-habit-color(0); } }
+                        ColorSwatch { tone: #2F7A58; selected: AppState.new-habit-color == 1; picked => { Actions.set-habit-color(1); } }
+                        ColorSwatch { tone: #B7791F; selected: AppState.new-habit-color == 2; picked => { Actions.set-habit-color(2); } }
+                        ColorSwatch { tone: #3D5A80; selected: AppState.new-habit-color == 3; picked => { Actions.set-habit-color(3); } }
+                        ColorSwatch { tone: #B23A5A; selected: AppState.new-habit-color == 4; picked => { Actions.set-habit-color(4); } }
+                        ColorSwatch { tone: #7A3E8F; selected: AppState.new-habit-color == 5; picked => { Actions.set-habit-color(5); } }
+                    }
+
+                    FieldLabel { text: "Иконка привычки"; }
+                    FlexboxLayout {
+                        spacing: 4px;
+                        IconChoice { icon-id: 0; selected: AppState.new-habit-icon == 0; picked => { Actions.set-habit-icon(0); } }
+                        IconChoice { icon-id: 1; selected: AppState.new-habit-icon == 1; picked => { Actions.set-habit-icon(1); } }
+                        IconChoice { icon-id: 2; selected: AppState.new-habit-icon == 2; picked => { Actions.set-habit-icon(2); } }
+                        IconChoice { icon-id: 3; selected: AppState.new-habit-icon == 3; picked => { Actions.set-habit-icon(3); } }
+                        IconChoice { icon-id: 4; selected: AppState.new-habit-icon == 4; picked => { Actions.set-habit-icon(4); } }
+                        IconChoice { icon-id: 5; selected: AppState.new-habit-icon == 5; picked => { Actions.set-habit-icon(5); } }
+                        IconChoice { icon-id: 6; selected: AppState.new-habit-icon == 6; picked => { Actions.set-habit-icon(6); } }
+                        IconChoice { icon-id: 7; selected: AppState.new-habit-icon == 7; picked => { Actions.set-habit-icon(7); } }
+                        IconChoice { icon-id: 8; selected: AppState.new-habit-icon == 8; picked => { Actions.set-habit-icon(8); } }
+                        IconChoice { icon-id: 9; selected: AppState.new-habit-icon == 9; picked => { Actions.set-habit-icon(9); } }
+                        IconChoice { icon-id: 10; selected: AppState.new-habit-icon == 10; picked => { Actions.set-habit-icon(10); } }
+                        IconChoice { icon-id: 11; selected: AppState.new-habit-icon == 11; picked => { Actions.set-habit-icon(11); } }
+                        IconChoice { icon-id: 12; selected: AppState.new-habit-icon == 12; picked => { Actions.set-habit-icon(12); } }
+                        IconChoice { icon-id: 13; selected: AppState.new-habit-icon == 13; picked => { Actions.set-habit-icon(13); } }
+                        IconChoice { icon-id: 14; selected: AppState.new-habit-icon == 14; picked => { Actions.set-habit-icon(14); } }
+                        IconChoice { icon-id: 15; selected: AppState.new-habit-icon == 15; picked => { Actions.set-habit-icon(15); } }
+                        IconChoice { icon-id: 16; selected: AppState.new-habit-icon == 16; picked => { Actions.set-habit-icon(16); } }
+                        IconChoice { icon-id: 17; selected: AppState.new-habit-icon == 17; picked => { Actions.set-habit-icon(17); } }
+                        IconChoice { icon-id: 18; selected: AppState.new-habit-icon == 18; picked => { Actions.set-habit-icon(18); } }
+                        IconChoice { icon-id: 19; selected: AppState.new-habit-icon == 19; picked => { Actions.set-habit-icon(19); } }
+                        IconChoice { icon-id: 20; selected: AppState.new-habit-icon == 20; picked => { Actions.set-habit-icon(20); } }
+                    }
+
+                    FieldLabel { text: "Тип отслеживания"; }
+                    SegChips {
+                        options: ["Отметка", "Количество", "Время (минуты)"];
+                        current: AppState.new-habit-kind;
+                        picked(index) => { Actions.set-habit-tracking-kind(index); }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            FieldLabel { text: I18n.k069; }
+                            TextField { text <=> AppState.new-habit-target; placeholder: "1"; input-kind: 2; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            FieldLabel { text: I18n.k070; }
+                            TextField { text <=> AppState.new-habit-unit; placeholder: I18n.k071; }
+                        }
+                    }
+
+                    FieldLabel { text: I18n.k067; }
+                    TextField {
+                        text <=> AppState.new-habit-category;
+                        placeholder: I18n.k068;
+                    }
+
+                    FieldLabel { text: I18n.k075; }
+                    TextField {
+                        text <=> AppState.new-habit-description;
+                        placeholder: I18n.k076;
+                    }
+
+                    Divider {}
+
+                    FieldLabel { text: I18n.k072; }
+                    TextField {
+                        text <=> AppState.new-habit-reminder;
+                        placeholder: I18n.k073;
+                    }
+
+                    FieldLabel { text: I18n.k082; }
+                    ChoiceWrap {
+                        options: [I18n.k083, I18n.k084, I18n.k085, I18n.k086, "Числа месяца"];
+                        current: AppState.new-habit-schedule == 0 ? I18n.k083 : (AppState.new-habit-schedule == 1 ? I18n.k084 : (AppState.new-habit-schedule == 2 ? I18n.k085 : (AppState.new-habit-schedule == 3 ? I18n.k086 : "Числа месяца")));
+                        picked(option) => {
+                            AppState.new-habit-schedule = option == I18n.k083 ? 0 : (option == I18n.k084 ? 1 : (option == I18n.k085 ? 2 : (option == I18n.k086 ? 3 : 4)));
+                            Actions.preview-habit-schedule();
+                        }
+                    }
+
+                    if AppState.new-habit-schedule == 1 : VerticalLayout {
+                        spacing: 4px;
+                        FieldLabel { text: I18n.k087; }
+                        FlexboxLayout {
+                            spacing: 6px;
+                            Chip { label: I18n.k007; selected: AppState.new-day-0; clicked => { Actions.toggle-new-day(0); } }
+                            Chip { label: I18n.k008; selected: AppState.new-day-1; clicked => { Actions.toggle-new-day(1); } }
+                            Chip { label: I18n.k009; selected: AppState.new-day-2; clicked => { Actions.toggle-new-day(2); } }
+                            Chip { label: I18n.k010; selected: AppState.new-day-3; clicked => { Actions.toggle-new-day(3); } }
+                            Chip { label: I18n.k011; selected: AppState.new-day-4; clicked => { Actions.toggle-new-day(4); } }
+                            Chip { label: I18n.k012; selected: AppState.new-day-5; clicked => { Actions.toggle-new-day(5); } }
+                            Chip { label: I18n.k013; selected: AppState.new-day-6; clicked => { Actions.toggle-new-day(6); } }
+                        }
+                    }
+
+                    if AppState.new-habit-schedule == 2 : VerticalLayout {
+                        spacing: 4px;
+                        FieldLabel { text: I18n.k088; }
+                        TextField {
+                            text <=> AppState.new-habit-number;
+                            placeholder: "3";
+                            input-kind: 1;
+                            edited => { Actions.preview-habit-schedule(); }
+                        }
+                    }
+
+                    if AppState.new-habit-schedule == 3 : VerticalLayout {
+                        spacing: 4px;
+                        FieldLabel { text: I18n.k089; }
+                        TextField {
+                            text <=> AppState.new-habit-number;
+                            placeholder: "2";
+                            input-kind: 1;
+                            edited => { Actions.preview-habit-schedule(); }
+                        }
+                    }
+
+                    if AppState.new-habit-schedule == 4 : VerticalLayout {
+                        spacing: 4px;
+                        FieldLabel { text: "Числа месяца (через запятую)"; }
+                        TextField {
+                            text <=> AppState.new-habit-month-days;
+                            placeholder: "1, 15, 30";
+                            input-kind: 3;
+                            a11y: "Числа месяца для расписания";
+                            edited => { Actions.preview-habit-schedule(); }
+                        }
+                    }
+
+                    // Live schedule preview: the next due dates for the chosen
+                    // rule, so a new habit cannot be saved with a surprising
+                    // schedule.
+                    if AppState.new-habit-preview != "" : Rectangle {
+                        border-radius: 10px;
+                        background: Theme.surface-alt;
+                        height: preview-text.preferred-height + 16px;
+                        preview-text := Text {
+                            x: 10px;
+                            y: 8px;
+                            width: parent.width - 20px;
+                            text: AppState.new-habit-preview;
+                            color: Theme.muted;
+                            font-size: 12px * Theme.font-scale;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    FieldLabel { text: "Распорядок"; }
+                    ChoiceWrap {
+                        options: ["Нет", "Утро", "День", "Вечер"];
+                        current: AppState.new-habit-routine == 1 ? "Утро" : (AppState.new-habit-routine == 2 ? "День" : (AppState.new-habit-routine == 3 ? "Вечер" : "Нет"));
+                        picked(option) => {
+                            Actions.select-habit-routine(option == "Утро" ? 1 : (option == "День" ? 2 : (option == "Вечер" ? 3 : 0)));
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        WideButton {
+                            horizontal-stretch: 1;
+                            label: AppState.new-habit-negative ? "Это привычка-отказ: вкл" : "Привычка-отказ (бросить)";
+                            kind: AppState.new-habit-negative ? 0 : 1;
+                            compact: true;
+                            clicked => { Actions.toggle-habit-negative(); }
+                        }
+                    }
+
+                    // Linked next habit: after completing this one the Today
+                    // card suggests the linked habit (or the next one in the
+                    // same routine). Tapping cycles through "Нет" + habits.
+                    FieldLabel { text: "Следующая привычка после выполнения"; }
+                    WideButton {
+                        horizontal-stretch: 1;
+                        kind: 1;
+                        compact: true;
+                        label: "Далее: " + AppState.new-habit-next-label;
+                        a11y: "Следующая привычка: " + AppState.new-habit-next-label;
+                        clicked => { Actions.cycle-habit-next(); }
+                    }
+
+                    if AppState.habit-draft-restored : HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: "Восстановлен несохранённый черновик";
+                            color: Theme.muted;
+                            font-size: 11.5px * Theme.font-scale;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                            preferred-width: 0px;
+                        }
+                        ActionButton {
+                            label: "Сбросить";
+                            kind: 1;
+                            compact: true;
+                            a11y: "Сбросить восстановленный черновик";
+                            clicked => { Actions.discard-habit-draft(); }
+                        }
+                    }
+                }
+
+                // ---- optional extras ----------------------------------------
+                Card {
+                    spacing: 8px;
+                    SectionTitle {
+                        text: I18n.k351;
+                        hint: I18n.k352;
+                    }
+
+                    FieldLabel { text: I18n.k077; }
+                    TextField { text <=> AppState.new-habit-pause; placeholder: I18n.k078; }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            FieldLabel { text: I18n.k079; }
+                            TextField { text <=> AppState.new-habit-goal; placeholder: I18n.k080; input-kind: 2; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            FieldLabel { text: I18n.k081; }
+                            TextField { text <=> AppState.new-habit-challenge; placeholder: "21 / 30 / 66"; input-kind: 1; }
+                        }
+                    }
+
+                    if AppState.new-habit-goal != "" : VerticalLayout {
+                        spacing: 4px;
+                        FieldLabel { text: "Дедлайн накопительной цели (ГГГГ-ММ-ДД)"; }
+                        TextField { text <=> AppState.new-habit-goal-deadline; placeholder: "2027-01-01"; }
+                    }
+
+                    if !AppState.new-habit-negative : VerticalLayout {
+                        spacing: 6px;
+                        FieldLabel { text: "Уровни выполнения (необязательно)"; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                FieldLabel { text: "Минимум на сложный день"; }
+                                TextField { text <=> AppState.new-habit-min; placeholder: "напр. 4"; input-kind: 2; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                FieldLabel { text: "Сверх цели"; }
+                                TextField { text <=> AppState.new-habit-stretch; placeholder: "напр. 10"; input-kind: 2; }
+                            }
+                        }
+                    }
+
+                    if !AppState.new-habit-negative : VerticalLayout {
+                        spacing: 6px;
+                        FieldLabel { text: "Своя цель на каждый день недели (пусто — общая цель)"; }
+                        FlexboxLayout {
+                            spacing: 6px;
+                            VerticalLayout { width: 68px; spacing: 2px; FieldLabel { text: I18n.k007; horizontal-alignment: center; } TextField { text <=> AppState.new-habit-target-mon; placeholder: "—"; input-kind: 2; a11y: "Цель на понедельник"; } }
+                            VerticalLayout { width: 68px; spacing: 2px; FieldLabel { text: I18n.k008; horizontal-alignment: center; } TextField { text <=> AppState.new-habit-target-tue; placeholder: "—"; input-kind: 2; a11y: "Цель на вторник"; } }
+                            VerticalLayout { width: 68px; spacing: 2px; FieldLabel { text: I18n.k009; horizontal-alignment: center; } TextField { text <=> AppState.new-habit-target-wed; placeholder: "—"; input-kind: 2; a11y: "Цель на среду"; } }
+                            VerticalLayout { width: 68px; spacing: 2px; FieldLabel { text: I18n.k010; horizontal-alignment: center; } TextField { text <=> AppState.new-habit-target-thu; placeholder: "—"; input-kind: 2; a11y: "Цель на четверг"; } }
+                            VerticalLayout { width: 68px; spacing: 2px; FieldLabel { text: I18n.k011; horizontal-alignment: center; } TextField { text <=> AppState.new-habit-target-fri; placeholder: "—"; input-kind: 2; a11y: "Цель на пятницу"; } }
+                            VerticalLayout { width: 68px; spacing: 2px; FieldLabel { text: I18n.k012; horizontal-alignment: center; } TextField { text <=> AppState.new-habit-target-sat; placeholder: "—"; input-kind: 2; a11y: "Цель на субботу"; } }
+                            VerticalLayout { width: 68px; spacing: 2px; FieldLabel { text: I18n.k013; horizontal-alignment: center; } TextField { text <=> AppState.new-habit-target-sun; placeholder: "—"; input-kind: 2; a11y: "Цель на воскресенье"; } }
+                        }
+                    }
+
+                    if !AppState.new-habit-negative : VerticalLayout {
+                        spacing: 4px;
+                        FieldLabel { text: "Подзадачи и упражнения (через ;)"; }
+                        TextField {
+                            text <=> AppState.new-habit-subtasks;
+                            placeholder: "Отжимания 3x12; Планка 3x30";
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- pinned primary action -----------------------------------------
+        Rectangle {
+            height: 72px;
+            background: Theme.surface;
+
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: 1px;
+                background: Theme.line;
+            }
+
+            WideButton {
+                x: 16px;
+                y: 12px;
+                width: parent.width - 32px;
+                label: AppState.habit-form-submit;
+                clicked => { Actions.save-habit(); }
+            }
+        }
+    }
+}

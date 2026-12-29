@@ -1,0 +1,12 @@
+# Rust build artifacts (can grow to gigabytes; the source tree stays tiny)
+/target
+
+# Local preview/test data
+/.devdata
+*.log
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

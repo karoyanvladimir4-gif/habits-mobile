@@ -1,0 +1,230 @@
+import { ScrollView } from "std-widgets.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { Card, Chip, EmptyState, Icon, TextField, Toggle } from "../components.slint";
+import { HomeSection } from "settings/home.slint";
+import { AppearanceSection } from "settings/appearance.slint";
+import { SleepSection } from "settings/sleep.slint";
+import { AnalyticsSection } from "settings/analytics.slint";
+import { NotificationsSection } from "settings/notifications.slint";
+import { GeneralSection } from "settings/general.slint";
+import { GoalsSection } from "settings/goals.slint";
+import { FeaturesSection } from "settings/features.slint";
+import { DataSection } from "settings/data.slint";
+import { HelpSection } from "settings/help.slint";
+
+// One row of the settings hub: opens a category, shows a flame star when the
+// section is pinned to "Закреплённые".
+component HubRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> section;
+    in property <bool> pinned: false;
+
+    height: 66px;
+    border-radius: Theme.radius-md;
+    background: touch.pressed ? Theme.surface-alt : Theme.surface;
+    border-width: 1px;
+    border-color: Theme.line;
+    animate background { duration: Theme.animations ? 120ms : 0ms; }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { Actions.set-settings-category(root.section); }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.label;
+                color: Theme.ink;
+                font-size: 15px * Theme.font-scale;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: root.hint;
+                color: Theme.muted;
+                font-size: 11.5px * Theme.font-scale;
+                overflow: elide;
+            }
+        }
+        if root.pinned : Icon {
+            icon: 10;
+            icon-size: 16px;
+            tint: Theme.signal;
+            filled: true;
+        }
+        Icon { icon: 7; icon-size: 16px; tint: Theme.muted; }
+    }
+    touch := TouchArea {
+        clicked => { Actions.set-settings-category(root.section); }
+        mouse-cursor: pointer;
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    background: Theme.paper;
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        vertical-scrollbar-policy: always-on;
+        content-y <=> AppState.settings-scroll-y;
+
+        VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            padding-left: Theme.page-pad;
+            padding-right: Theme.page-pad;
+            padding-top: 14px;
+            padding-bottom: 28px;
+            spacing: Theme.gap;
+
+            // ---- search ----------------------------------------------------
+            TextField {
+                text <=> AppState.settings-query;
+                placeholder: I18n.k359;
+                on-paper: true;
+                input-kind: 3;
+                edited => { Actions.run-settings-search(); }
+                accepted => { Actions.run-settings-search(); }
+            }
+
+            // ---- Essential / Advanced layer --------------------------------
+            HorizontalLayout {
+                spacing: 10px;
+                cross-axis-alignment: center;
+                Toggle {
+                    checked: AppState.settings-advanced;
+                    toggled => { Actions.toggle-settings-advanced(); }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 1px;
+                    Text {
+                        text: I18n.k379;
+                        color: Theme.ink;
+                        font-size: 14px * Theme.font-scale;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: I18n.k380;
+                        color: Theme.muted;
+                        font-size: 11.5px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                }
+            }
+
+            // ---- category chips (always visible for one-tap switching) -----
+            FlexboxLayout {
+                spacing: 6px;
+                Chip { label: "Разделы"; selected: AppState.settings-category == "all"; clicked => { Actions.set-settings-category("all"); } }
+                Chip { label: "Экран"; selected: AppState.settings-category == "home"; clicked => { Actions.set-settings-category("home"); } }
+                Chip { label: "Оформление"; selected: AppState.settings-category == "appearance"; clicked => { Actions.set-settings-category("appearance"); } }
+                Chip { label: "Сон"; selected: AppState.settings-category == "sleep"; clicked => { Actions.set-settings-category("sleep"); } }
+                Chip { label: "Аналитика"; selected: AppState.settings-category == "analytics"; clicked => { Actions.set-settings-category("analytics"); } }
+                Chip { label: "Уведомления"; selected: AppState.settings-category == "notifications"; clicked => { Actions.set-settings-category("notifications"); } }
+                Chip { label: "Дополнительно"; selected: AppState.settings-category == "general"; clicked => { Actions.set-settings-category("general"); } }
+                Chip { label: "Цели"; selected: AppState.settings-category == "goals"; clicked => { Actions.set-settings-category("goals"); } }
+                if AppState.settings-advanced || AppState.settings-category == "features" : Chip { label: "Функции"; selected: AppState.settings-category == "features"; clicked => { Actions.set-settings-category("features"); } }
+                if AppState.settings-advanced || AppState.settings-category == "data" : Chip { label: "Данные"; selected: AppState.settings-category == "data"; clicked => { Actions.set-settings-category("data"); } }
+                if AppState.settings-advanced || AppState.settings-category == "help" : Chip { label: "Справка"; selected: AppState.settings-category == "help"; clicked => { Actions.set-settings-category("help"); } }
+            }
+
+            // ---- hub: list of categories (no search, "Разделы" selected) ---
+            if AppState.settings-hub-visible : VerticalLayout {
+                spacing: 8px;
+
+                if AppState.settings-favorites-visible : VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: I18n.k362;
+                        color: Theme.accent-strong;
+                        font-family: Theme.display-font;
+                        font-size: 17px;
+                        font-weight: 700;
+                        letter-spacing: 0.2px;
+                    }
+                    if AppState.settings-pin-home : HubRow { label: "Главный экран"; hint: "Карточки, порядок, вид и предпросмотр"; section: "home"; pinned: true; }
+                    if AppState.settings-pin-appearance : HubRow { label: "Оформление"; hint: "Тема, палитры, свои цвета, форма, шрифт"; section: "appearance"; pinned: true; }
+                    if AppState.settings-pin-sleep : HubRow { label: "Сон"; hint: "Расписание, дневной сон, параметры, история"; section: "sleep"; pinned: true; }
+                    if AppState.settings-pin-analytics : HubRow { label: "Аналитика и статистика"; hint: "Показатели, блоки, порядок, период"; section: "analytics"; pinned: true; }
+                    if AppState.settings-pin-notifications : HubRow { label: "Уведомления"; hint: "Категории, время, дни недели, частота"; section: "notifications"; pinned: true; }
+                    if AppState.settings-pin-general : HubRow { label: "Дополнительные настройки"; hint: "Время, дата, часовой пояс, неделя, старт"; section: "general"; pinned: true; }
+                    if AppState.settings-pin-goals : HubRow { label: I18n.k249; hint: I18n.k250; section: "goals"; pinned: true; }
+                    if AppState.settings-pin-features : HubRow { label: I18n.k263; hint: I18n.k264; section: "features"; pinned: true; }
+                    if AppState.settings-pin-data : HubRow { label: I18n.k237; hint: I18n.k238; section: "data"; pinned: true; }
+                    if AppState.settings-pin-help : HubRow { label: I18n.k266; hint: I18n.k267; section: "help"; pinned: true; }
+                }
+
+                Text {
+                    text: "Все разделы";
+                    color: Theme.accent-strong;
+                    font-family: Theme.display-font;
+                    font-size: 17px;
+                    font-weight: 700;
+                    letter-spacing: 0.2px;
+                }
+                // Sections that are pinned above are not repeated here.
+                if !AppState.settings-pin-home : HubRow { label: "Главный экран"; hint: "Карточки, порядок, компактный вид, предпросмотр"; section: "home"; }
+                if !AppState.settings-pin-appearance : HubRow { label: "Оформление"; hint: "Тема, 8 палитр, свои цвета, скругление, плотность, шрифт"; section: "appearance"; }
+                if !AppState.settings-pin-sleep : HubRow { label: "Сон"; hint: "Расписание и выходные, дневной сон, параметры, история"; section: "sleep"; }
+                if !AppState.settings-pin-analytics : HubRow { label: "Аналитика и статистика"; hint: "Показатели, порядок блоков, период, графики"; section: "analytics"; }
+                if !AppState.settings-pin-notifications : HubRow { label: "Уведомления"; hint: "7 категорий: время, дни недели, частота"; section: "notifications"; }
+                if !AppState.settings-pin-general : HubRow { label: "Дополнительные настройки"; hint: "Формат времени и даты, часовой пояс, неделя, старт"; section: "general"; }
+                if !AppState.settings-pin-goals : HubRow { label: I18n.k249; hint: I18n.k250; section: "goals"; }
+                if AppState.settings-advanced && !AppState.settings-pin-features : HubRow { label: I18n.k263; hint: I18n.k264; section: "features"; }
+                if AppState.settings-advanced && !AppState.settings-pin-data : HubRow { label: I18n.k237; hint: I18n.k238; section: "data"; }
+                if AppState.settings-advanced && !AppState.settings-pin-help : HubRow { label: I18n.k266; hint: I18n.k267; section: "help"; }
+
+                if !AppState.settings-advanced : Text {
+                    text: "Функции, данные и справка скрыты в расширенном слое — включите переключатель выше.";
+                    color: Theme.faint;
+                    font-size: 11.5px * Theme.font-scale;
+                    wrap: word-wrap;
+                    preferred-width: 0px;
+                }
+            }
+
+            // ---- search without matches ------------------------------------
+            if AppState.settings-search-empty : Card {
+                EmptyState {
+                    title: I18n.k382;
+                    body: I18n.k383;
+                }
+            }
+
+            // ---- sections --------------------------------------------------
+            if AppState.settings-show-home : HomeSection { }
+            if AppState.settings-show-appearance : AppearanceSection { }
+            if AppState.settings-show-sleep : SleepSection { }
+            if AppState.settings-show-analytics : AnalyticsSection { }
+            if AppState.settings-show-notifications : NotificationsSection { }
+            if AppState.settings-show-general : GeneralSection { }
+            if AppState.settings-show-goals : GoalsSection { }
+            if AppState.settings-show-features : FeaturesSection { }
+            if AppState.settings-show-data : DataSection { }
+            if AppState.settings-show-help : HelpSection { }
+
+            Text {
+                text: I18n.k340;
+                color: Theme.faint;
+                font-size: 10px * Theme.font-scale;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+        }
+    }
+}

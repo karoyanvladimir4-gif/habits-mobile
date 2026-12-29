@@ -1,0 +1,26 @@
+[package]
+name = "habits-infrastructure"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "SQLite storage, migrations, backup and file adapters for Habits"
+
+[dependencies]
+habits-domain.workspace = true
+habits-application.workspace = true
+argon2.workspace = true
+chacha20poly1305.workspace = true
+chrono.workspace = true
+rand.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

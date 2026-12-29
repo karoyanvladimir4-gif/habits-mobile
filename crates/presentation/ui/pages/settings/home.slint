@@ -1,0 +1,238 @@
+import { Theme } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { Actions } from "../../actions.slint";
+import { ActionButton, Card, Icon, Toggle, WideButton } from "../../components.slint";
+import { CardHeading, CardHint, SectionReset, SectionTop } from "common.slint";
+
+// Reorderable list of home cards. Rows have a fixed height so the drag
+// overlay can map the pointer position to a row index without measuring.
+component HomeCardList inherits Rectangle {
+    // Cards that support the larger numeral variant.
+    pure function large-applicable(id: int) -> bool {
+        return id == 1 || id == 2 || id == 3 || id == 4 || id == 6 || id == 7 || id == 8
+            || id == 9 || id == 11 || id == 14 || id == 15 || id == 16 || id == 17 || id == 18;
+    }
+
+    property <int> drag-index: -1;
+    property <bool> dragging: false;
+    property <length> row-height: 122px;
+    property <length> row-gap: 6px;
+
+    width: 100%;
+    height: list.preferred-height;
+
+    list := VerticalLayout {
+        spacing: root.row-gap;
+
+        for row[idx] in AppState.home-card-rows : Rectangle {
+            height: root.row-height;
+            border-radius: Theme.radius-md;
+            background: root.dragging && root.drag-index == idx ? Theme.accent-soft : Theme.surface-alt;
+            border-width: 1px;
+            border-color: root.dragging && root.drag-index == idx ? Theme.accent : transparent;
+            clip: true;
+
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 8px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 6px;
+
+                // Grip column: the drag overlay above handles its pointer events.
+                Rectangle {
+                    width: 30px;
+                    height: parent.height;
+                    background: transparent;
+
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        icon: 4;
+                        icon-size: 20px;
+                        tint: Theme.muted;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 3px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: row.label;
+                            color: row.available ? Theme.ink : Theme.faint;
+                            font-size: 14px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Toggle {
+                            checked: row.visible;
+                            enabled: row.available;
+                            toggled => { Actions.toggle-home-card(row.id); }
+                        }
+                    }
+                    Text {
+                        text: row.hint;
+                        color: Theme.muted;
+                        font-size: 11.5px * Theme.font-scale;
+                        overflow: elide;
+                    }
+                    if row.available : HorizontalLayout {
+                        spacing: 5px;
+                        cross-axis-alignment: center;
+                        ActionButton {
+                            label: "↑";
+                            a11y: "Переместить карточку выше";
+                            kind: 1;
+                            compact: true;
+                            clicked => { Actions.move-home-card(idx, idx - 1); }
+                        }
+                        ActionButton {
+                            label: "↓";
+                            a11y: "Переместить карточку ниже";
+                            kind: 1;
+                            compact: true;
+                            clicked => { Actions.move-home-card(idx, idx + 1); }
+                        }
+                        ActionButton {
+                            label: row.compact ? "Компактно" : "Подробно";
+                            a11y: "Переключить компактный или подробный вид карточки";
+                            kind: row.compact ? 0 : 1;
+                            compact: true;
+                            clicked => { Actions.toggle-home-card-compact(row.id); }
+                        }
+                        if large-applicable(row.id) : ActionButton {
+                            label: row.large ? "Крупная" : "Обычная";
+                            a11y: "Переключить крупный размер карточки";
+                            kind: row.large ? 0 : 1;
+                            compact: true;
+                            clicked => { Actions.toggle-home-card-large(row.id); }
+                        }
+                    }
+                    if !row.available : Text {
+                        text: "Недоступно: включите нужный раздел в функциях";
+                        color: Theme.faint;
+                        font-size: 11px * Theme.font-scale;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+
+    // Drag handle overlay: covers the grip column of the whole list.
+    drag-touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: 40px;
+        height: parent.height;
+        mouse-cursor: pointer;
+
+        pointer-event(ev) => {
+            let count = AppState.home-card-rows.length;
+            let stride = root.row-height + root.row-gap;
+            if count > 0 && ev.kind == PointerEventKind.down {
+                root.drag-index = clamp(floor((self.mouse-y - 4px) / stride), 0, count - 1);
+                root.dragging = true;
+                return EventResult.accept;
+            } else if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                root.drag-index = -1;
+                root.dragging = false;
+                return EventResult.accept;
+            } else if ev.kind == PointerEventKind.move && root.dragging {
+                let target = clamp(floor((self.mouse-y - 4px) / stride), 0, count - 1);
+                if target != root.drag-index {
+                    Actions.move-home-card(root.drag-index, target);
+                    root.drag-index = target;
+                }
+                return EventResult.accept;
+            } else {
+                return EventResult.reject;
+            }
+        }
+    }
+}
+
+export component HomeSection inherits VerticalLayout {
+    spacing: 12px;
+
+    SectionTop {
+        title: "Главный экран";
+        hint: "Выберите, какие карточки показывать на «Сегодня», в каком порядке и в каком виде. Скрытые карточки не занимают место.";
+        pinned: AppState.settings-pin-home;
+        toggle-pin => { Actions.toggle-settings-pin("home"); }
+    }
+
+    // Live composition preview + quick actions.
+    Card {
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: end;
+            Text {
+                text: AppState.settings-home-preview-count;
+                color: Theme.ink;
+                font-size: 30px * Theme.font-scale;
+                font-weight: 300;
+                letter-spacing: -0.6px;
+            }
+            Text {
+                text: "из 22 карточек включено";
+                color: Theme.muted;
+                font-size: 12.5px * Theme.font-scale;
+                vertical-alignment: bottom;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+        }
+        Text {
+            text: AppState.home-empty
+                ? "Сейчас главный экран пуст — на нём будет только подсказка с кнопкой настройки."
+                : "Изменения применяются сразу. Откройте предпросмотр, чтобы увидеть настоящий главный экран поверх настроек.";
+            color: AppState.home-empty ? Theme.warning : Theme.muted;
+            font-size: 12px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            WideButton {
+                horizontal-stretch: 1;
+                label: "Предпросмотр";
+                kind: 0;
+                compact: true;
+                clicked => { Actions.toggle-home-preview(); }
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: "Вернуть стандарт";
+                kind: 1;
+                compact: true;
+                clicked => { Actions.reset-home-cards(); }
+            }
+        }
+    }
+
+    Card {
+        spacing: 6px;
+
+        CardHeading { text: "Карточки"; }
+        CardHint {
+            text: "Потяните за точки слева, чтобы переставить карточку, или используйте стрелки. «Компактно» скрывает второстепенные детали, «Крупная» увеличивает число.";
+        }
+
+        HomeCardList { }
+    }
+
+    CardHint {
+        text: "Карточки сна и дневного сна видны только при включённом учёте сна; «Время» и «Дневник» — при включённых разделах. Их настройки сохраняются, пока раздел выключен.";
+    }
+
+    SectionReset { reset => { Actions.reset-settings-section("home"); } }
+}

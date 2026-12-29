@@ -1,0 +1,1750 @@
+//! Habit use cases: create, archive, log, unlog, today's board.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use chrono::{Datelike as _, Days, NaiveDate, NaiveTime};
+use habits_domain::days::DayOfWeek;
+use habits_domain::habit::{Habit, HabitChange, HabitLevel, HabitSchedule, HabitSubtask, ROUTINES};
+use habits_domain::habit_entry::HabitEntry;
+use habits_domain::ids::HabitId;
+use habits_domain::ports::{Clock, HabitEntryRepository, HabitRepository};
+use habits_domain::range::DateRange;
+use habits_domain::streak::StreakUnit;
+use habits_domain::values::{HabitName, TargetAmount};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{AppError, AppResult};
+
+/// Largest valid habit icon id (the authored icon set has ids 0..=20).
+pub const HABIT_ICON_MAX: u32 = 20;
+
+/// Input for creating a habit. Plain strings are validated by the domain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewHabit {
+    pub name: String,
+    pub schedule: HabitSchedule,
+    pub target: f64,
+    pub description: String,
+    pub category: String,
+    pub unit: String,
+    pub color: String,
+    /// Icon id from the authored icon set (`0` = colour dot).
+    pub icon: u32,
+    pub reminder: Option<NaiveTime>,
+    pub paused_until: Option<NaiveDate>,
+    pub goal_total: Option<f64>,
+    pub challenge_days: Option<u16>,
+    pub min_amount: Option<f64>,
+    pub stretch_amount: Option<f64>,
+    pub goal_deadline: Option<NaiveDate>,
+    pub negative: bool,
+    pub routine: String,
+    pub subtasks: Vec<HabitSubtask>,
+    pub weekday_targets: std::collections::BTreeMap<DayOfWeek, f64>,
+    /// Habit suggested next after this one is completed (morning/evening chain).
+    pub next_habit_id: Option<HabitId>,
+}
+
+impl NewHabit {
+    #[must_use]
+    pub fn simple(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            schedule: HabitSchedule::Daily,
+            target: 1.0,
+            description: String::new(),
+            category: String::new(),
+            unit: "раз".to_owned(),
+            color: habits_domain::habit::DEFAULT_HABIT_COLOR.to_owned(),
+            icon: 0,
+            reminder: None,
+            paused_until: None,
+            goal_total: None,
+            challenge_days: None,
+            min_amount: None,
+            stretch_amount: None,
+            goal_deadline: None,
+            negative: false,
+            routine: String::new(),
+            subtasks: Vec::new(),
+            weekday_targets: std::collections::BTreeMap::new(),
+            next_habit_id: None,
+        }
+    }
+}
+
+/// Result of a difficulty check for a habit: raise the target when it is
+/// consistently easy, lower it when it is regularly missed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DifficultySuggestion {
+    /// `"raise"` or `"lower"`.
+    pub kind: String,
+    pub current_target: f64,
+    pub suggested_target: f64,
+    /// Share of due days completed in the analysed window (`0.0..=1.0`).
+    pub completion_rate: f64,
+    pub due_days: u32,
+}
+
+impl DifficultySuggestion {
+    #[must_use]
+    pub fn is_raise(&self) -> bool {
+        self.kind == "raise"
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TodayHabit {
+    pub habit: Habit,
+    pub entry: Option<HabitEntry>,
+    pub current_streak: u32,
+    pub longest_streak: u32,
+    pub streak_unit: StreakUnit,
+    /// Today is marked as a skipped (excused) day.
+    #[serde(default)]
+    pub skipped: bool,
+}
+
+impl TodayHabit {
+    #[must_use]
+    pub fn is_completed(&self) -> bool {
+        self.entry.as_ref().is_some_and(|entry| entry.completed)
+    }
+}
+
+/// A habit with its streaks and list-screen statistics.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HabitOverview {
+    pub habit: Habit,
+    pub current_streak: u32,
+    pub longest_streak: u32,
+    pub streak_unit: StreakUnit,
+    /// All-time completed entries.
+    pub total_completed: u32,
+    /// Completed entries in the current week.
+    pub week_done: u32,
+    /// Weekly quota for `TimesPerWeek` habits, if any.
+    pub week_quota: Option<u8>,
+    /// Whether any entry exists (a habit with history cannot be deleted).
+    pub has_entries: bool,
+    /// Pause end date, if the habit is on a break.
+    pub paused_until: Option<chrono::NaiveDate>,
+    /// Long-term goal and collected amount, if configured.
+    pub goal_total: Option<f64>,
+    pub goal_amount: f64,
+    /// Challenge length in days and completed days so far.
+    pub challenge_days: Option<u16>,
+    pub challenge_done: u32,
+    /// Deadline for `goal_total`, if set.
+    #[serde(default)]
+    pub goal_deadline: Option<NaiveDate>,
+    /// Forecast date when `goal_total` will be reached at the recent pace.
+    #[serde(default)]
+    pub goal_forecast_date: Option<NaiveDate>,
+    /// Recent average amount per calendar day used for the forecast.
+    #[serde(default)]
+    pub goal_daily_rate: f64,
+    /// Excused (skipped) days.
+    #[serde(default)]
+    pub skipped_total: u32,
+    /// Days completed at the minimal level only.
+    #[serde(default)]
+    pub minimum_days: u32,
+    /// Days above the normal target (stretch level).
+    #[serde(default)]
+    pub stretch_days: u32,
+    /// Days with some progress below the target / minimum.
+    #[serde(default)]
+    pub partial_days: u32,
+}
+
+/// Dates for the streak calculation: completed (normal, stretch, and the
+/// minimal version for positive habits), lapses for habits to give up, and
+/// excused days.
+fn streak_sets(
+    habit: &Habit,
+    entries: &[HabitEntry],
+    today: NaiveDate,
+) -> (
+    BTreeSet<NaiveDate>,
+    BTreeSet<NaiveDate>,
+    BTreeSet<NaiveDate>,
+) {
+    let skipped: BTreeSet<NaiveDate> = entries
+        .iter()
+        .filter(|entry| entry.skipped)
+        .map(|entry| entry.date)
+        .collect();
+    if habit.negative {
+        // A day without a recorded lapse is a clean day; days before the habit
+        // existed are ignored by the streak itself. Today only counts once it
+        // is marked as a clean day.
+        let relapsed: BTreeSet<NaiveDate> = entries
+            .iter()
+            .filter(|entry| !entry.skipped && !entry.completed && entry.amount > 0.0)
+            .map(|entry| entry.date)
+            .collect();
+        let mut clean = BTreeSet::new();
+        let creation = habit.created_at.date_naive();
+        if today >= creation {
+            let mut date = creation;
+            while date <= today {
+                let explicit_clean = entries
+                    .iter()
+                    .any(|entry| entry.date == date && !entry.skipped && entry.completed);
+                let past = date < today;
+                if !habit.is_paused_on(date)
+                    && !skipped.contains(&date)
+                    && !relapsed.contains(&date)
+                    && (past || explicit_clean)
+                {
+                    clean.insert(date);
+                }
+                let Some(next) = date.succ_opt() else {
+                    break;
+                };
+                date = next;
+            }
+        }
+        return (clean, relapsed, skipped);
+    }
+    let completed: BTreeSet<NaiveDate> = entries
+        .iter()
+        .filter(|entry| {
+            !entry.skipped
+                && (entry.completed
+                    || habit
+                        .min_amount
+                        .is_some_and(|min| entry.amount > 0.0 && entry.amount >= min))
+        })
+        .map(|entry| entry.date)
+        .collect();
+    (completed, BTreeSet::new(), skipped)
+}
+
+/// Forecast for a cumulative goal at the recent pace (last 30 days).
+/// Returns `(eta, daily_rate)`; both `None`/`0` when there is not enough data.
+fn goal_forecast(
+    habit: &Habit,
+    entries: &[HabitEntry],
+    goal_amount: f64,
+    today: NaiveDate,
+) -> (Option<NaiveDate>, f64) {
+    let Some(goal) = habit.goal_total else {
+        return (None, 0.0);
+    };
+    if goal_amount >= goal {
+        return (Some(today), 0.0);
+    }
+    let created = habit.created_at.date_naive();
+    let window_start = today - Days::new(29);
+    let effective_start = created.max(window_start);
+    let days = (today - effective_start).num_days() + 1;
+    if days <= 0 {
+        return (None, 0.0);
+    }
+    let recent: f64 = entries
+        .iter()
+        .filter(|entry| !entry.skipped && entry.date >= effective_start && entry.date <= today)
+        .map(|entry| entry.amount)
+        .sum();
+    let rate = recent / days as f64;
+    if !rate.is_finite() || rate <= 0.0 {
+        return (None, 0.0);
+    }
+    let remaining = goal - goal_amount;
+    let days_needed = (remaining / rate).ceil().max(1.0);
+    let days_needed = i64::try_from(days_needed as u64).unwrap_or(i64::MAX);
+    (today.checked_add_days(Days::new(days_needed as u64)), rate)
+}
+
+fn format_schedule_change(schedule: &HabitSchedule) -> String {
+    match schedule {
+        HabitSchedule::Daily => "ежедневно".to_owned(),
+        HabitSchedule::Weekdays { days } => {
+            let names: Vec<&str> = DayOfWeek::ALL
+                .iter()
+                .filter(|day| days.contains(day))
+                .map(|day| weekday_short(*day))
+                .collect();
+            format!("по дням: {}", names.join(", "))
+        }
+        HabitSchedule::TimesPerWeek { times } => format!("{times} раз в неделю"),
+        HabitSchedule::EveryNDays { interval, .. } => format!("каждые {interval} дн."),
+        HabitSchedule::MonthDays { days } => {
+            let list: Vec<String> = days.iter().map(u8::to_string).collect();
+            format!("числа месяца: {}", list.join(", "))
+        }
+    }
+}
+
+fn routine_label(routine: &str) -> &'static str {
+    if !ROUTINES.contains(&routine) {
+        return "";
+    }
+    match routine {
+        "morning" => "утро",
+        "day" => "день",
+        "evening" => "вечер",
+        _ => "",
+    }
+}
+
+fn weekday_short(day: DayOfWeek) -> &'static str {
+    match day {
+        DayOfWeek::Monday => "Пн",
+        DayOfWeek::Tuesday => "Вт",
+        DayOfWeek::Wednesday => "Ср",
+        DayOfWeek::Thursday => "Чт",
+        DayOfWeek::Friday => "Пт",
+        DayOfWeek::Saturday => "Сб",
+        DayOfWeek::Sunday => "Вс",
+    }
+}
+
+fn number_text(value: f64) -> String {
+    if (value - value.round()).abs() < 1e-9 {
+        format!("{}", value.round() as i64)
+    } else {
+        format!("{value:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    }
+}
+
+fn optional_number_text(value: Option<f64>) -> String {
+    value.map_or_else(String::new, number_text)
+}
+
+fn optional_date_text(value: Option<NaiveDate>) -> String {
+    value.map_or_else(String::new, |date| date.to_string())
+}
+
+fn subtasks_text(subtasks: &[HabitSubtask]) -> String {
+    subtasks
+        .iter()
+        .map(HabitSubtask::summary)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn weekday_targets_text(habit: &Habit) -> String {
+    let mut parts: Vec<String> = habit
+        .weekday_targets
+        .iter()
+        .map(|(day, value)| format!("{} {}", weekday_short(*day), number_text(*value)))
+        .collect();
+    parts.sort();
+    parts.join(", ")
+}
+
+/// Loads the relevant history for `habits` with a single query.
+///
+/// Only entries between the earliest creation date and `today` are needed for
+/// streaks, so this avoids one query per habit.
+fn load_history(
+    entries: &dyn HabitEntryRepository,
+    habits: &[Habit],
+    today: NaiveDate,
+) -> AppResult<BTreeMap<HabitId, Vec<HabitEntry>>> {
+    let Some(start) = habits
+        .iter()
+        .map(|habit| habit.created_at.date_naive())
+        .min()
+    else {
+        return Ok(BTreeMap::new());
+    };
+    if start > today {
+        return Ok(BTreeMap::new());
+    }
+    let range = DateRange::new(start, today)?;
+    let wanted: BTreeSet<HabitId> = habits.iter().map(|habit| habit.id).collect();
+    let mut grouped: BTreeMap<HabitId, Vec<HabitEntry>> = BTreeMap::new();
+    for entry in entries.list_between(range)? {
+        if wanted.contains(&entry.habit_id) {
+            grouped.entry(entry.habit_id).or_default().push(entry);
+        }
+    }
+    Ok(grouped)
+}
+
+#[derive(Clone)]
+pub struct HabitService {
+    habits: Arc<dyn HabitRepository>,
+    entries: Arc<dyn HabitEntryRepository>,
+    clock: Arc<dyn Clock>,
+}
+
+impl HabitService {
+    #[must_use]
+    pub fn new(
+        habits: Arc<dyn HabitRepository>,
+        entries: Arc<dyn HabitEntryRepository>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            habits,
+            entries,
+            clock,
+        }
+    }
+
+    pub fn create_habit(&self, command: NewHabit) -> AppResult<Habit> {
+        let mut habit = Habit::new(
+            HabitName::new(command.name)?,
+            command.schedule,
+            TargetAmount::new(command.target)?,
+            self.clock.now_utc(),
+        )?
+        .with_details(
+            &command.description,
+            &command.category,
+            &command.unit,
+            &command.color,
+            command.reminder,
+        )?;
+        habit.icon = command.icon.min(HABIT_ICON_MAX);
+        habit.set_plan(
+            command.paused_until,
+            command.goal_total,
+            command.challenge_days,
+        )?;
+        habit.apply_extended(
+            command.min_amount,
+            command.stretch_amount,
+            command.goal_deadline,
+            command.negative,
+            &command.routine,
+            command.subtasks,
+            command.weekday_targets,
+        )?;
+        self.apply_next_habit_link(&mut habit, command.next_habit_id)?;
+        let next_order = self
+            .habits
+            .list(true)?
+            .iter()
+            .map(|item| item.sort_order)
+            .max()
+            .unwrap_or(-1)
+            .saturating_add(1);
+        habit.sort_order = next_order;
+        self.habits.upsert(&habit)?;
+        tracing::info!(habit = %habit.id, "habit created");
+        Ok(habit)
+    }
+
+    pub fn list_habits(&self, include_archived: bool) -> AppResult<Vec<Habit>> {
+        Ok(self.habits.list(include_archived)?)
+    }
+
+    pub fn get_habit(&self, id: HabitId) -> AppResult<Habit> {
+        self.require_habit(id)
+    }
+
+    pub fn archive_habit(&self, id: HabitId) -> AppResult<()> {
+        self.require_habit(id)?;
+        self.habits.archive(id, self.clock.now_utc())?;
+        Ok(())
+    }
+
+    pub fn unarchive_habit(&self, id: HabitId) -> AppResult<()> {
+        self.habits.unarchive(id)?;
+        Ok(())
+    }
+
+    /// Updates every editable field while keeping the identity and history.
+    /// Changes to goals, schedule and rules are written to the change log.
+    pub fn update_habit(&self, id: HabitId, command: NewHabit) -> AppResult<Habit> {
+        let previous = self.require_habit(id)?;
+        let mut habit = previous.clone();
+        habit.apply_details(
+            HabitName::new(command.name)?,
+            command.schedule,
+            TargetAmount::new(command.target)?,
+            &command.description,
+            &command.category,
+            &command.unit,
+            &command.color,
+            command.reminder,
+        )?;
+        habit.icon = command.icon.min(HABIT_ICON_MAX);
+        habit.set_plan(
+            command.paused_until,
+            command.goal_total,
+            command.challenge_days,
+        )?;
+        habit.apply_extended(
+            command.min_amount,
+            command.stretch_amount,
+            command.goal_deadline,
+            command.negative,
+            &command.routine,
+            command.subtasks,
+            command.weekday_targets,
+        )?;
+        self.apply_next_habit_link(&mut habit, command.next_habit_id)?;
+        let changed_at = self.clock.now_utc();
+        self.record_changes(&previous, &habit, changed_at)?;
+        self.habits.upsert(&habit)?;
+        tracing::info!(habit = %habit.id, "habit updated");
+        Ok(habit)
+    }
+
+    /// Validates and stores the "next habit" link: it must point to another
+    /// existing habit, never to the habit itself.
+    fn apply_next_habit_link(
+        &self,
+        habit: &mut Habit,
+        next_habit_id: Option<HabitId>,
+    ) -> AppResult<()> {
+        let Some(next_id) = next_habit_id else {
+            habit.next_habit_id = None;
+            return Ok(());
+        };
+        if next_id == habit.id {
+            return Err(AppError::invalid(
+                "Привычка не может быть следующей сама для себя.",
+            ));
+        }
+        if self.habits.find(next_id)?.is_none() {
+            return Err(AppError::invalid(
+                "Связанная следующая привычка не найдена — выберите другую.",
+            ));
+        }
+        habit.next_habit_id = Some(next_id);
+        Ok(())
+    }
+
+    fn record_changes(
+        &self,
+        previous: &Habit,
+        habit: &Habit,
+        changed_at: chrono::DateTime<chrono::Utc>,
+    ) -> AppResult<()> {
+        let mut changes: Vec<(&str, String, String)> = Vec::new();
+        let mut push = |field: &'static str, old: String, new: String| {
+            if old != new {
+                changes.push((field, old, new));
+            }
+        };
+        push(
+            "Название",
+            previous.name.to_string(),
+            habit.name.to_string(),
+        );
+        push(
+            "Расписание",
+            format_schedule_change(&previous.schedule),
+            format_schedule_change(&habit.schedule),
+        );
+        push(
+            "Цель",
+            format!("{} {}", number_text(previous.target.value()), previous.unit),
+            format!("{} {}", number_text(habit.target.value()), habit.unit),
+        );
+        if previous.unit != habit.unit {
+            push("Единица", previous.unit.clone(), habit.unit.clone());
+        }
+        push(
+            "Цель всего",
+            optional_number_text(previous.goal_total),
+            optional_number_text(habit.goal_total),
+        );
+        push(
+            "Дедлайн цели",
+            optional_date_text(previous.goal_deadline),
+            optional_date_text(habit.goal_deadline),
+        );
+        push(
+            "Минимальная версия",
+            optional_number_text(previous.min_amount),
+            optional_number_text(habit.min_amount),
+        );
+        push(
+            "Сверх цели",
+            optional_number_text(previous.stretch_amount),
+            optional_number_text(habit.stretch_amount),
+        );
+        push(
+            "Испытание",
+            previous
+                .challenge_days
+                .map_or_else(String::new, |days| days.to_string()),
+            habit
+                .challenge_days
+                .map_or_else(String::new, |days| days.to_string()),
+        );
+        push(
+            "Пауза до",
+            optional_date_text(previous.paused_until),
+            optional_date_text(habit.paused_until),
+        );
+        push(
+            "Распорядок",
+            routine_label(&previous.routine).to_owned(),
+            routine_label(&habit.routine).to_owned(),
+        );
+        push(
+            "Тип",
+            if previous.negative {
+                "отказ"
+            } else {
+                "позитивная"
+            }
+            .to_owned(),
+            if habit.negative {
+                "отказ"
+            } else {
+                "позитивная"
+            }
+            .to_owned(),
+        );
+        push(
+            "Подзадачи",
+            subtasks_text(&previous.subtasks),
+            subtasks_text(&habit.subtasks),
+        );
+        push(
+            "Цели по дням",
+            weekday_targets_text(previous),
+            weekday_targets_text(habit),
+        );
+        for (field, old_value, new_value) in changes {
+            self.habits.append_history(&HabitChange::new(
+                habit.id, changed_at, field, &old_value, &new_value,
+            ))?;
+        }
+        Ok(())
+    }
+
+    /// Change log of a habit, most recent first.
+    pub fn history_for_habit(&self, id: HabitId, limit: usize) -> AppResult<Vec<HabitChange>> {
+        self.require_habit(id)?;
+        Ok(self.habits.history_for_habit(id, limit)?)
+    }
+
+    /// Changes the target (used by difficulty suggestions) and logs it.
+    pub fn adjust_target(&self, id: HabitId, new_target: f64) -> AppResult<Habit> {
+        let previous = self.require_habit(id)?;
+        let mut habit = previous.clone();
+        habit.target = TargetAmount::new(new_target)?;
+        if let Some(min) = habit.min_amount
+            && min > new_target
+        {
+            habit.min_amount = Some(new_target);
+        }
+        if let Some(stretch) = habit.stretch_amount
+            && stretch < new_target
+        {
+            habit.stretch_amount = Some(new_target);
+        }
+        let changed_at = self.clock.now_utc();
+        self.record_changes(&previous, &habit, changed_at)?;
+        self.habits.upsert(&habit)?;
+        Ok(habit)
+    }
+
+    /// Moves a habit up or down inside its pinned/unpinned group and rewrites
+    /// the manual order. Returns `false` when it already is at the edge.
+    pub fn reorder_habit(&self, id: HabitId, delta: i8) -> AppResult<bool> {
+        let habit = self.require_habit(id)?;
+        let mut all: Vec<Habit> = self.habits.list(false)?;
+        let group: Vec<usize> = all
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.pinned == habit.pinned && item.archived_at.is_none())
+            .map(|(index, _)| index)
+            .collect();
+        let Some(position) = group.iter().position(|index| all[*index].id == id) else {
+            return Ok(false);
+        };
+        let target_position = if delta < 0 {
+            position.checked_sub(1)
+        } else {
+            Some(position + 1).filter(|next| *next < group.len())
+        };
+        let Some(target_position) = target_position else {
+            return Ok(false);
+        };
+        let current_index = group[position];
+        let other_index = group[target_position];
+        // Use the current list order as the source of truth for the first
+        // reorder so legacy habits with equal `sort_order` keep their order.
+        let mut ordered: Vec<Habit> = Vec::with_capacity(all.len());
+        for item in &all {
+            ordered.push(item.clone());
+        }
+        let a = ordered[current_index].clone();
+        let b = ordered[other_index].clone();
+        ordered[current_index] = b;
+        ordered[other_index] = a;
+        // Pinned habits keep their group at the top; numbers are assigned
+        // across the whole list in display order.
+        ordered.sort_by_key(|item| std::cmp::Reverse(item.pinned));
+        // `sort_by_key` is stable, so the swap inside the group is preserved.
+        for (order, item) in ordered.iter_mut().enumerate() {
+            item.sort_order = i64::try_from(order).unwrap_or(i64::MAX);
+        }
+        for item in &ordered {
+            self.habits.upsert(item)?;
+        }
+        // Keep `all` sorted for the borrow checker independent of the loop above.
+        all.clear();
+        Ok(true)
+    }
+
+    /// Difficulty suggestion based on the last 14 days (at least 7 due days).
+    pub fn difficulty_suggestion(
+        &self,
+        id: HabitId,
+        today: NaiveDate,
+    ) -> AppResult<Option<DifficultySuggestion>> {
+        let habit = self.require_habit(id)?;
+        if habit.negative {
+            return Ok(None);
+        }
+        let start = (today - Days::new(13)).max(habit.created_at.date_naive());
+        if start > today {
+            return Ok(None);
+        }
+        let range = DateRange::new(start, today)?;
+        // `list_between` returns entries of every habit: keep only this one.
+        let entries: Vec<HabitEntry> = self
+            .entries
+            .list_between(range)?
+            .into_iter()
+            .filter(|entry| entry.habit_id == id)
+            .collect();
+        let mut due_days = 0_u32;
+        let mut done_days = 0_u32;
+        for date in range.iter_dates() {
+            if !habit.is_active_on(date) || !habit.is_due_on(date) {
+                continue;
+            }
+            due_days += 1;
+            if entries
+                .iter()
+                .any(|entry| entry.date == date && entry.completed && !entry.skipped)
+            {
+                done_days += 1;
+            }
+        }
+        if due_days < 7 {
+            return Ok(None);
+        }
+        let rate = f64::from(done_days) / f64::from(due_days);
+        let current = habit.target.value();
+        if rate >= 0.9 {
+            let raw = if current < 2.0 {
+                current + 1.0
+            } else {
+                current * 1.2
+            };
+            let suggested = if (current - current.round()).abs() < 1e-9 {
+                raw.round().max(current + 1.0)
+            } else {
+                (raw * 2.0).round() / 2.0
+            };
+            if suggested > current {
+                return Ok(Some(DifficultySuggestion {
+                    kind: "raise".to_owned(),
+                    current_target: current,
+                    suggested_target: suggested,
+                    completion_rate: rate,
+                    due_days,
+                }));
+            }
+        } else if rate <= 0.5 && current > 1.0 {
+            let min_floor = habit.min_amount.unwrap_or(1.0);
+            let raw = (current * 0.75).max(min_floor).max(1.0);
+            let suggested = if (current - current.round()).abs() < 1e-9 {
+                raw.round().clamp(1.0, current - 1.0)
+            } else {
+                ((raw * 2.0).round() / 2.0).clamp(0.5, current - 0.5)
+            };
+            if suggested < current {
+                return Ok(Some(DifficultySuggestion {
+                    kind: "lower".to_owned(),
+                    current_target: current,
+                    suggested_target: suggested,
+                    completion_rate: rate,
+                    due_days,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Sets the category (bulk editing) with validation and a history entry.
+    pub fn set_category(&self, id: HabitId, category: &str) -> AppResult<Habit> {
+        let previous = self.require_habit(id)?;
+        let mut habit = previous.clone();
+        habit.category = habits_domain::values::optional_text(category, "category", 60)?;
+        let changed_at = self.clock.now_utc();
+        self.record_changes(&previous, &habit, changed_at)?;
+        self.habits.upsert(&habit)?;
+        Ok(habit)
+    }
+
+    pub fn set_pinned(&self, id: HabitId, pinned: bool) -> AppResult<()> {
+        let mut habit = self.require_habit(id)?;
+        habit.set_pinned(pinned);
+        self.habits.upsert(&habit)?;
+        Ok(())
+    }
+
+    /// Pauses the habit through `until` (inclusive) or lifts the pause.
+    pub fn set_paused_until(&self, id: HabitId, until: Option<NaiveDate>) -> AppResult<()> {
+        let mut habit = self.require_habit(id)?;
+        habit.set_paused_until(until);
+        self.habits.upsert(&habit)?;
+        Ok(())
+    }
+
+    /// Deletes a habit that has no entries. Habits with history are kept for
+    /// good: the user archives them instead.
+    pub fn delete_habit(&self, id: HabitId) -> AppResult<()> {
+        let _ = self.require_habit(id)?;
+        if !self.entries.list_for_habit(id)?.is_empty() {
+            return Err(AppError::invalid(
+                "У привычки уже есть история — удалить её нельзя. Используйте архив.",
+            ));
+        }
+        self.habits.delete(id)?;
+        tracing::info!(habit = %id, "empty habit deleted");
+        Ok(())
+    }
+
+    /// Adds one unit of progress; logging the first unit creates the entry.
+    pub fn increment_habit(&self, id: HabitId, date: NaiveDate) -> AppResult<HabitEntry> {
+        let habit = self.require_habit(id)?;
+        let now = self.clock.now_utc();
+        if habit.negative {
+            return self.log_habit(id, date, None, "");
+        }
+        let entry = match self.entries.find(id, date)? {
+            Some(existing) => {
+                let next_amount = existing.amount + 1.0;
+                existing.with_amount_for(&habit, next_amount, now)?
+            }
+            None => HabitEntry::log(&habit, date, 1.0, "", now)?,
+        };
+        self.entries.upsert(&entry)?;
+        self.entries
+            .find(id, date)?
+            .ok_or_else(|| AppError::NotFound(format!("entry for habit {id} on {date}")))
+    }
+
+    /// Removes one unit of progress; at zero the entry is deleted. This is
+    /// the inline "−" control on the Today card.
+    pub fn decrement_habit(&self, id: HabitId, date: NaiveDate) -> AppResult<Option<HabitEntry>> {
+        let habit = self.require_habit(id)?;
+        let Some(existing) = self.entries.find(id, date)? else {
+            return Ok(None);
+        };
+        if existing.skipped || habit.negative {
+            return Ok(Some(existing));
+        }
+        let next_amount = existing.amount - 1.0;
+        if next_amount <= 0.0 {
+            self.entries.delete(id, date)?;
+            return Ok(None);
+        }
+        let updated = existing.with_amount_for(&habit, next_amount, self.clock.now_utc())?;
+        self.entries.upsert(&updated)?;
+        Ok(Some(updated))
+    }
+
+    /// Logs the minimal version for a hard day (keeps the streak alive without
+    /// counting as a full completion).
+    pub fn log_minimum_habit(&self, id: HabitId, date: NaiveDate) -> AppResult<HabitEntry> {
+        let habit = self.require_habit(id)?;
+        let amount = habit.min_amount.ok_or_else(|| {
+            AppError::invalid("У привычки не задана минимальная версия — измените её в редакторе.")
+        })?;
+        self.log_habit(id, date, Some(amount), "")
+    }
+
+    /// Explicitly sets the amount logged for a day (inline editing).
+    pub fn set_entry_amount(
+        &self,
+        id: HabitId,
+        date: NaiveDate,
+        amount: f64,
+    ) -> AppResult<Option<HabitEntry>> {
+        let habit = self.require_habit(id)?;
+        if amount <= 0.0 {
+            self.entries.delete(id, date)?;
+            return Ok(None);
+        }
+        let now = self.clock.now_utc();
+        let entry = match self.entries.find(id, date)? {
+            Some(existing) => existing.with_amount_for(&habit, amount, now)?,
+            None => HabitEntry::log(&habit, date, amount, "", now)?,
+        };
+        self.entries.upsert(&entry)?;
+        self.entries.find(id, date).map_err(AppError::from)
+    }
+
+    /// Suggests the next action after completing a habit: the explicitly
+    /// linked habit when set, otherwise the next unfinished habit of the same
+    /// routine in manual order.
+    pub fn next_action_after(
+        &self,
+        completed_id: HabitId,
+        today: NaiveDate,
+        week_start: DayOfWeek,
+    ) -> AppResult<Option<Habit>> {
+        let board = self.today(today, week_start)?;
+        let Some(position) = board.iter().position(|item| item.habit.id == completed_id) else {
+            return Ok(None);
+        };
+        let current = &board[position].habit;
+        if let Some(next_id) = current.next_habit_id
+            && let Some(next) = board
+                .iter()
+                .find(|item| item.habit.id == next_id && !item.is_completed() && !item.skipped)
+        {
+            return Ok(Some(next.habit.clone()));
+        }
+        // Same routine, after the current habit in display order.
+        let next_in_routine = board
+            .iter()
+            .skip(position + 1)
+            .find(|item| {
+                !item.is_completed()
+                    && !item.skipped
+                    && !current.routine.is_empty()
+                    && item.habit.routine == current.routine
+            })
+            .map(|item| item.habit.clone());
+        if next_in_routine.is_some() {
+            return Ok(next_in_routine);
+        }
+        // If the habit has no routine, fall back to the very next unfinished
+        // habit in the list so the user always gets a gentle suggestion.
+        if current.routine.is_empty() {
+            return Ok(board
+                .iter()
+                .skip(position + 1)
+                .find(|item| !item.is_completed() && !item.skipped)
+                .map(|item| item.habit.clone()));
+        }
+        Ok(None)
+    }
+
+    /// Habits expected today with their entries and streaks.
+    pub fn today(&self, today: NaiveDate, week_start: DayOfWeek) -> AppResult<Vec<TodayHabit>> {
+        let habits: Vec<Habit> = self
+            .habits
+            .list(false)?
+            .into_iter()
+            .filter(|habit| habit.is_active_on(today) && habit.is_due_on(today))
+            .collect();
+        let mut history = load_history(self.entries.as_ref(), &habits, today)?;
+        let mut board = Vec::with_capacity(habits.len());
+        for habit in habits {
+            let entries = history.remove(&habit.id).unwrap_or_default();
+            let (completed, relapsed, skipped) = streak_sets(&habit, &entries, today);
+            let entry = entries.iter().find(|entry| entry.date == today).cloned();
+            let streak =
+                habit.streak_with_lapses(&completed, &relapsed, &skipped, today, week_start);
+            let skipped_today = entry.as_ref().is_some_and(|entry| entry.skipped);
+            board.push(TodayHabit {
+                habit,
+                entry,
+                current_streak: streak.current,
+                longest_streak: streak.longest,
+                streak_unit: streak.unit.unwrap_or(StreakUnit::Days),
+                skipped: skipped_today,
+            });
+        }
+        // Pinned habits first, then unfinished ones, then manual order. This
+        // keeps the checkbox list calm: completed items sink to the bottom.
+        board.sort_by(|a, b| {
+            b.habit
+                .pinned
+                .cmp(&a.habit.pinned)
+                .then_with(|| a.is_completed().cmp(&b.is_completed()))
+                .then_with(|| a.habit.sort_order.cmp(&b.habit.sort_order))
+                .then_with(|| b.habit.created_at.cmp(&a.habit.created_at))
+        });
+        Ok(board)
+    }
+
+    /// Habits with streaks as of `today`, in repository order.
+    pub fn overview(
+        &self,
+        include_archived: bool,
+        today: NaiveDate,
+        week_start: DayOfWeek,
+    ) -> AppResult<Vec<HabitOverview>> {
+        let habits = self.habits.list(include_archived)?;
+        let mut history = load_history(self.entries.as_ref(), &habits, today)?;
+        let since_week_start =
+            (today.weekday().num_days_from_monday() + 7 - week_start.index() as u32) % 7;
+        let week_start_date = today - Days::new(u64::from(since_week_start));
+        let result = habits
+            .into_iter()
+            .map(|habit| {
+                let entries = history.remove(&habit.id).unwrap_or_default();
+                let (completed, relapsed, skipped_set) = streak_sets(&habit, &entries, today);
+                let streak = habit.streak_with_lapses(
+                    &completed,
+                    &relapsed,
+                    &skipped_set,
+                    today,
+                    week_start,
+                );
+                let total_completed = u32::try_from(completed.len()).unwrap_or(u32::MAX);
+                let week_done = u32::try_from(
+                    completed
+                        .iter()
+                        .filter(|date| **date >= week_start_date && **date <= today)
+                        .count(),
+                )
+                .unwrap_or(u32::MAX);
+                let mut goal_amount: f64 = entries
+                    .iter()
+                    .filter(|entry| !entry.skipped)
+                    .map(|entry| entry.amount)
+                    .sum();
+                if habit.negative {
+                    // Clean days carry amount 0; count them as one unit of
+                    // progress for "days without" totals and challenges.
+                    goal_amount = entries
+                        .iter()
+                        .filter(|entry| entry.completed && !entry.skipped)
+                        .count() as f64;
+                }
+                let (goal_forecast_date, goal_daily_rate) =
+                    goal_forecast(&habit, &entries, goal_amount, today);
+                let mut minimum_days = 0_u32;
+                let mut stretch_days = 0_u32;
+                let mut partial_days = 0_u32;
+                let mut skipped_total = 0_u32;
+                for entry in &entries {
+                    if entry.skipped {
+                        skipped_total += 1;
+                        continue;
+                    }
+                    if entry.amount <= 0.0 && !entry.completed {
+                        continue;
+                    }
+                    match habit.level_for(entry.date, entry.amount) {
+                        HabitLevel::Stretch => stretch_days += 1,
+                        HabitLevel::Minimum => minimum_days += 1,
+                        HabitLevel::Partial => partial_days += 1,
+                        HabitLevel::Normal | HabitLevel::None => {}
+                    }
+                }
+                HabitOverview {
+                    week_quota: match habit.schedule {
+                        HabitSchedule::TimesPerWeek { times } => Some(times),
+                        _ => None,
+                    },
+                    has_entries: !entries.is_empty(),
+                    total_completed,
+                    week_done,
+                    paused_until: habit.paused_until,
+                    goal_total: habit.goal_total,
+                    goal_amount,
+                    challenge_days: habit.challenge_days,
+                    challenge_done: total_completed,
+                    goal_deadline: habit.goal_deadline,
+                    goal_forecast_date,
+                    goal_daily_rate,
+                    skipped_total,
+                    minimum_days,
+                    stretch_days,
+                    partial_days,
+                    habit,
+                    current_streak: streak.current,
+                    longest_streak: streak.longest,
+                    streak_unit: streak.unit.unwrap_or(StreakUnit::Days),
+                }
+            })
+            .collect();
+        Ok(result)
+    }
+
+    /// Logs progress. Logging the same day twice updates the entry.
+    pub fn log_habit(
+        &self,
+        habit_id: HabitId,
+        date: NaiveDate,
+        amount: Option<f64>,
+        note: &str,
+    ) -> AppResult<HabitEntry> {
+        let habit = self.require_habit(habit_id)?;
+        let now = self.clock.now_utc();
+        let entry = if habit.negative && amount.is_none() {
+            HabitEntry::clean_day(&habit, date, now)
+        } else {
+            let amount = amount.unwrap_or_else(|| habit.target_for(date));
+            HabitEntry::log(&habit, date, amount, note, now)?
+        };
+        self.entries.upsert(&entry)?;
+        self.entries
+            .find(habit_id, date)?
+            .ok_or_else(|| AppError::NotFound(format!("entry for habit {habit_id} on {date}")))
+    }
+
+    /// Checkbox behaviour: removes a completed entry, otherwise logs the target.
+    /// For a habit to give up the checkbox marks a clean day.
+    pub fn toggle_habit(
+        &self,
+        habit_id: HabitId,
+        date: NaiveDate,
+    ) -> AppResult<Option<HabitEntry>> {
+        if let Some(entry) = self.entries.find(habit_id, date)?
+            && (entry.completed || entry.skipped)
+        {
+            self.entries.delete(habit_id, date)?;
+            return Ok(None);
+        }
+        Ok(Some(self.log_habit(habit_id, date, None, "")?))
+    }
+
+    /// Marks the day as skipped (excused): keeps the streak alive.
+    pub fn skip_habit(
+        &self,
+        habit_id: HabitId,
+        date: NaiveDate,
+        note: &str,
+    ) -> AppResult<HabitEntry> {
+        let habit = self.require_habit(habit_id)?;
+        let entry = HabitEntry::skip(&habit, date, note, self.clock.now_utc())?;
+        self.entries.upsert(&entry)?;
+        self.entries
+            .find(habit_id, date)?
+            .ok_or_else(|| AppError::NotFound(format!("entry for habit {habit_id} on {date}")))
+    }
+
+    /// Updates the note of an existing entry for the day.
+    pub fn set_entry_note(
+        &self,
+        habit_id: HabitId,
+        date: NaiveDate,
+        note: &str,
+    ) -> AppResult<HabitEntry> {
+        let mut entry = self.entries.find(habit_id, date)?.ok_or_else(|| {
+            AppError::invalid("Сначала отметьте привычку — затем можно добавить заметку.")
+        })?;
+        entry.set_note(note)?;
+        self.entries.upsert(&entry)?;
+        self.entries
+            .find(habit_id, date)?
+            .ok_or_else(|| AppError::NotFound(format!("entry for habit {habit_id} on {date}")))
+    }
+
+    /// Full history of one habit, oldest first (used by the detail panel).
+    pub fn entries_for_habit(&self, id: HabitId) -> AppResult<Vec<HabitEntry>> {
+        Ok(self.entries.list_for_habit(id)?)
+    }
+
+    pub fn unlog_habit(&self, habit_id: HabitId, date: NaiveDate) -> AppResult<bool> {
+        Ok(self.entries.delete(habit_id, date)?)
+    }
+
+    pub fn entry_for(&self, habit_id: HabitId, date: NaiveDate) -> AppResult<Option<HabitEntry>> {
+        Ok(self.entries.find(habit_id, date)?)
+    }
+
+    fn require_habit(&self, id: HabitId) -> AppResult<Habit> {
+        self.habits
+            .find(id)?
+            .ok_or_else(|| AppError::NotFound(format!("habit {id}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use chrono::{NaiveDate, TimeZone, Utc};
+    use habits_domain::days::DayOfWeek;
+
+    use super::*;
+    use crate::test_support::{FakeHabitEntryRepository, FakeHabitRepository, fake_clock};
+
+    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    fn service() -> (
+        HabitService,
+        Arc<FakeHabitRepository>,
+        Arc<FakeHabitEntryRepository>,
+    ) {
+        let habits = Arc::new(FakeHabitRepository::default());
+        let entries = Arc::new(FakeHabitEntryRepository::default());
+        let clock = fake_clock(
+            Utc.with_ymd_and_hms(2026, 2, 2, 10, 0, 0).unwrap(),
+            date(2026, 2, 2),
+        );
+        (
+            HabitService::new(habits.clone(), entries.clone(), clock),
+            habits,
+            entries,
+        )
+    }
+
+    fn weekly_habit() -> NewHabit {
+        let mut command = NewHabit::simple("Чтение");
+        command.schedule = HabitSchedule::weekdays([DayOfWeek::Monday]).unwrap();
+        command.target = 2.0;
+        command
+    }
+
+    #[test]
+    fn create_validates_and_persists() {
+        let (service, habits, _) = service();
+        let habit = service.create_habit(weekly_habit()).unwrap();
+        assert_eq!(habit.name.as_str(), "Чтение");
+        assert_eq!(habits.habits.lock().unwrap().len(), 1);
+
+        let mut invalid = NewHabit::simple("   ");
+        invalid.target = 1.0;
+        assert!(matches!(
+            service.create_habit(invalid),
+            Err(AppError::Domain(_))
+        ));
+
+        let mut invalid_target = NewHabit::simple("Бег");
+        invalid_target.target = 0.0;
+        assert!(matches!(
+            service.create_habit(invalid_target),
+            Err(AppError::Domain(_))
+        ));
+    }
+
+    #[test]
+    fn logging_twice_updates_the_same_day() {
+        let (service, _, entries) = service();
+        let habit = service.create_habit(weekly_habit()).unwrap();
+        let first = service
+            .log_habit(habit.id, date(2026, 2, 2), Some(1.0), "часть")
+            .unwrap();
+        assert!(!first.completed);
+        let second = service
+            .log_habit(habit.id, date(2026, 2, 2), Some(2.0), "готово")
+            .unwrap();
+        assert!(second.completed);
+        assert_eq!(entries.entries.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn toggle_logs_target_then_removes() {
+        let (service, _, _) = service();
+        let habit = service.create_habit(weekly_habit()).unwrap();
+        service
+            .log_habit(habit.id, date(2026, 2, 2), Some(1.0), "")
+            .unwrap();
+
+        let completed = service
+            .toggle_habit(habit.id, date(2026, 2, 2))
+            .unwrap()
+            .unwrap();
+        assert!(completed.completed);
+        assert!(
+            service
+                .toggle_habit(habit.id, date(2026, 2, 2))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            service
+                .entry_for(habit.id, date(2026, 2, 2))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn today_board_filters_schedule_and_computes_streak() {
+        let (service, _, _) = service();
+        let habit = service.create_habit(weekly_habit()).unwrap();
+        service
+            .log_habit(habit.id, date(2026, 2, 2), None, "")
+            .unwrap();
+
+        let monday = service.today(date(2026, 2, 2), DayOfWeek::Monday).unwrap();
+        assert_eq!(monday.len(), 1);
+        assert!(monday[0].is_completed());
+        assert_eq!(monday[0].current_streak, 1);
+
+        let tuesday = service.today(date(2026, 2, 3), DayOfWeek::Monday).unwrap();
+        assert_eq!(tuesday, Vec::new());
+    }
+
+    #[test]
+    fn archive_hides_from_list_and_today() {
+        let (service, _, _) = service();
+        let habit = service.create_habit(weekly_habit()).unwrap();
+        service.archive_habit(habit.id).unwrap();
+        assert_eq!(service.list_habits(false).unwrap(), Vec::new());
+        assert_eq!(service.list_habits(true).unwrap().len(), 1);
+        assert_eq!(
+            service.today(date(2026, 2, 2), DayOfWeek::Monday).unwrap(),
+            Vec::new()
+        );
+        service.unarchive_habit(habit.id).unwrap();
+        assert_eq!(service.list_habits(false).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn update_habit_changes_fields_and_keeps_history() {
+        let (service, _, entries) = service();
+        let habit = service.create_habit(weekly_habit()).unwrap();
+        let _ = service
+            .log_habit(habit.id, date(2026, 2, 2), Some(2.0), "ok")
+            .unwrap();
+
+        let mut edited = NewHabit::simple("  Утреннее чтение ");
+        edited.target = 3.0;
+        edited.unit = "стр.".into();
+        edited.category = "Развитие".into();
+        edited.description = "20 минут".into();
+        edited.color = "#34C759".into();
+        edited.reminder = Some(NaiveTime::from_hms_opt(8, 15, 0).unwrap());
+        edited.schedule = HabitSchedule::times_per_week(4).unwrap();
+        let updated = service.update_habit(habit.id, edited).unwrap();
+
+        assert_eq!(updated.id, habit.id);
+        assert_eq!(updated.name.as_str(), "Утреннее чтение");
+        assert_eq!(updated.target.value(), 3.0);
+        assert_eq!(updated.unit, "стр.");
+        assert_eq!(updated.category, "Развитие");
+        assert_eq!(updated.color, "#34C759");
+        assert_eq!(
+            updated.reminder,
+            Some(NaiveTime::from_hms_opt(8, 15, 0).unwrap())
+        );
+        assert_eq!(updated.created_at, habit.created_at);
+        assert_eq!(entries.entries.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn update_habit_rejects_invalid_input_without_changing_stored_habit() {
+        let (service, _, _) = service();
+        let habit = service.create_habit(weekly_habit()).unwrap();
+        let mut bad = NewHabit::simple("Новое имя");
+        bad.color = "not-a-color".into();
+        assert!(service.update_habit(habit.id, bad).is_err());
+        assert_eq!(
+            service.list_habits(true).unwrap()[0].name.as_str(),
+            "Чтение"
+        );
+    }
+
+    #[test]
+    fn only_empty_habits_can_be_deleted() {
+        let (service, _, _) = service();
+        let empty = service.create_habit(NewHabit::simple("Пустая")).unwrap();
+        service.delete_habit(empty.id).unwrap();
+        assert_eq!(service.list_habits(true).unwrap().len(), 0);
+
+        let used = service
+            .create_habit(NewHabit::simple("С историей"))
+            .unwrap();
+        service
+            .log_habit(used.id, date(2026, 2, 2), None, "")
+            .unwrap();
+        let error = service.delete_habit(used.id).unwrap_err();
+        assert!(error.user_message().contains("архив"));
+        assert_eq!(service.list_habits(true).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn increment_habit_accumulates_units_until_target() {
+        let (service, _, _) = service();
+        let mut command = NewHabit::simple("Вода");
+        command.target = 3.0;
+        let habit = service.create_habit(command).unwrap();
+        let day = date(2026, 2, 2);
+
+        let first = service.increment_habit(habit.id, day).unwrap();
+        assert_eq!(first.amount, 1.0);
+        assert!(!first.completed);
+        let second = service.increment_habit(habit.id, day).unwrap();
+        assert_eq!(second.amount, 2.0);
+        let third = service.increment_habit(habit.id, day).unwrap();
+        assert_eq!(third.amount, 3.0);
+        assert!(third.completed);
+        let fourth = service.increment_habit(habit.id, day).unwrap();
+        assert_eq!(fourth.amount, 4.0);
+        assert!(fourth.completed);
+    }
+
+    #[test]
+    fn today_puts_pinned_and_unfinished_habits_first() {
+        let habits = Arc::new(FakeHabitRepository::default());
+        let entries = Arc::new(FakeHabitEntryRepository::default());
+        let clock = fake_clock(
+            Utc.with_ymd_and_hms(2026, 2, 2, 10, 0, 0).unwrap(),
+            date(2026, 2, 2),
+        );
+        let service = HabitService::new(habits.clone(), entries.clone(), clock);
+
+        let done = service.create_habit(NewHabit::simple("Сделано")).unwrap();
+        let _ = service.create_habit(NewHabit::simple("Открыто")).unwrap();
+        let pinned = service
+            .create_habit(NewHabit::simple("Закреплено"))
+            .unwrap();
+        service
+            .log_habit(done.id, date(2026, 2, 2), None, "")
+            .unwrap();
+        service.set_pinned(pinned.id, true).unwrap();
+
+        let order: Vec<String> = service
+            .today(date(2026, 2, 2), DayOfWeek::Monday)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.habit.name.to_string())
+            .collect();
+        assert_eq!(order, vec!["Закреплено", "Открыто", "Сделано"]);
+        assert!(service.list_habits(false).unwrap()[0].pinned);
+        let _ = done.id;
+    }
+
+    #[test]
+    fn overview_reports_totals_weekly_progress_and_entries() {
+        use chrono::TimeZone as _;
+
+        let habits = Arc::new(FakeHabitRepository::default());
+        let entries = Arc::new(FakeHabitEntryRepository::default());
+        let clock = fake_clock(
+            Utc.with_ymd_and_hms(2026, 2, 4, 10, 0, 0).unwrap(),
+            date(2026, 2, 4),
+        );
+        let service = HabitService::new(habits.clone(), entries, clock);
+        let mut command = NewHabit::simple("Спорт");
+        command.schedule = HabitSchedule::times_per_week(3).unwrap();
+        let habit = service.create_habit(command).unwrap();
+        // Backdate creation so entries from the start of the week count.
+        habits.habits.lock().unwrap()[0].created_at =
+            Utc.with_ymd_and_hms(2026, 1, 1, 9, 0, 0).unwrap();
+        // Week of Feb 2..8: two completions.
+        service
+            .log_habit(habit.id, date(2026, 2, 2), None, "")
+            .unwrap();
+        service
+            .log_habit(habit.id, date(2026, 2, 3), None, "")
+            .unwrap();
+
+        let overview = service
+            .overview(true, date(2026, 2, 4), DayOfWeek::Monday)
+            .unwrap();
+        let item = &overview[0];
+        assert_eq!(item.total_completed, 2);
+        assert_eq!(item.week_done, 2);
+        assert_eq!(item.week_quota, Some(3));
+        assert!(item.has_entries);
+    }
+
+    #[test]
+    fn update_habit_logs_goal_and_schedule_history() {
+        let (service, _, _) = service();
+        let habit = service.create_habit(weekly_habit()).unwrap();
+        let mut edited = NewHabit::simple("Чтение");
+        edited.target = 4.0;
+        edited.schedule = HabitSchedule::every_n_days(3, date(2026, 2, 2)).unwrap();
+        edited.min_amount = Some(2.0);
+        edited.stretch_amount = Some(6.0);
+        service.update_habit(habit.id, edited).unwrap();
+        let history = service.history_for_habit(habit.id, 20).unwrap();
+        let fields: Vec<&str> = history.iter().map(|change| change.field.as_str()).collect();
+        assert!(fields.contains(&"Цель"), "{fields:?}");
+        assert!(fields.contains(&"Расписание"), "{fields:?}");
+        assert!(fields.contains(&"Минимальная версия"), "{fields:?}");
+        assert!(fields.contains(&"Сверх цели"), "{fields:?}");
+        let target_change = history.iter().find(|c| c.field == "Цель").unwrap();
+        assert!(target_change.new_value.contains('4'));
+    }
+
+    #[test]
+    fn adjust_target_changes_goal_clamps_levels_and_logs() {
+        let (service, _, _) = service();
+        let mut command = NewHabit::simple("Вода");
+        command.target = 8.0;
+        let habit = service.create_habit(command).unwrap();
+        let mut extended = NewHabit::simple("Вода");
+        extended.target = 8.0;
+        extended.min_amount = Some(4.0);
+        extended.stretch_amount = None;
+        service.update_habit(habit.id, extended).unwrap();
+        let updated = service.adjust_target(habit.id, 3.0).unwrap();
+        assert!((updated.target.value() - 3.0).abs() < 1e-9);
+        assert_eq!(updated.min_amount, Some(3.0));
+    }
+
+    #[test]
+    fn minimum_level_keeps_streak_but_is_not_full_completion() {
+        let (service, _, _) = service();
+        let mut command = NewHabit::simple("Спорт");
+        command.target = 10.0;
+        let habit = service.create_habit(command).unwrap();
+        let mut extended = NewHabit::simple("Спорт");
+        extended.target = 10.0;
+        extended.min_amount = Some(3.0);
+        service.update_habit(habit.id, extended).unwrap();
+        let day = date(2026, 2, 2);
+        let entry = service.log_minimum_habit(habit.id, day).unwrap();
+        assert!((entry.amount - 3.0).abs() < 1e-9);
+        assert!(!entry.completed);
+        let board = service.today(day, DayOfWeek::Monday).unwrap();
+        assert_eq!(board.len(), 1);
+        assert!(!board[0].is_completed());
+        assert_eq!(board[0].current_streak, 1, "minimum keeps the streak alive");
+        let overview = service.overview(false, day, DayOfWeek::Monday).unwrap();
+        assert_eq!(overview[0].minimum_days, 1);
+        assert_eq!(overview[0].total_completed, 1);
+        // Without a minimum configured the action is rejected clearly.
+        let plain = service
+            .create_habit(NewHabit::simple("Без минимума"))
+            .unwrap();
+        assert!(service.log_minimum_habit(plain.id, day).is_err());
+    }
+
+    #[test]
+    fn decrement_removes_units_and_deletes_at_zero() {
+        let (service, _, _) = service();
+        let mut command = NewHabit::simple("Вода");
+        command.target = 3.0;
+        let habit = service.create_habit(command).unwrap();
+        let day = date(2026, 2, 2);
+        service.increment_habit(habit.id, day).unwrap();
+        service.increment_habit(habit.id, day).unwrap();
+        let after = service.decrement_habit(habit.id, day).unwrap().unwrap();
+        assert!((after.amount - 1.0).abs() < 1e-9);
+        assert!(service.decrement_habit(habit.id, day).unwrap().is_none());
+        assert!(service.entry_for(habit.id, day).unwrap().is_none());
+    }
+
+    #[test]
+    fn cumulative_goal_forecast_appears_after_progress() {
+        let (service, habits, _) = service();
+        let mut command = NewHabit::simple("Книги");
+        command.target = 1.0;
+        command.goal_total = Some(10.0);
+        command.goal_deadline = Some(date(2026, 3, 1));
+        let habit = service.create_habit(command).unwrap();
+        // The habit has been tracked for exactly four days (Jan 30 .. Feb 2),
+        // so the recent pace is 4 units / 4 days = 1 per day.
+        habits.habits.lock().unwrap()[0].created_at =
+            Utc.with_ymd_and_hms(2026, 1, 30, 9, 0, 0).unwrap();
+        for offset in 0..4 {
+            service
+                .log_habit(
+                    habit.id,
+                    date(2026, 2, 2) - Days::new(offset),
+                    Some(1.0),
+                    "",
+                )
+                .unwrap();
+        }
+        let overview = service
+            .overview(false, date(2026, 2, 2), DayOfWeek::Monday)
+            .unwrap();
+        let item = &overview[0];
+        assert_eq!(item.goal_deadline, Some(date(2026, 3, 1)));
+        assert!(item.goal_daily_rate > 0.0);
+        let forecast = item.goal_forecast_date.expect("forecast date");
+        assert!(forecast > date(2026, 2, 2));
+        // 4 of 10 done at 1/day → 6 days left.
+        assert_eq!(forecast, date(2026, 2, 8));
+    }
+
+    #[test]
+    fn difficulty_suggestion_raises_after_consistent_success_and_lowers_after_misses() {
+        let habits = Arc::new(FakeHabitRepository::default());
+        let entries = Arc::new(FakeHabitEntryRepository::default());
+        let today = date(2026, 2, 15);
+        let clock = fake_clock(Utc.with_ymd_and_hms(2026, 2, 15, 10, 0, 0).unwrap(), today);
+        let service = HabitService::new(habits.clone(), entries.clone(), clock);
+        let mut command = NewHabit::simple("Чтение");
+        command.target = 20.0;
+        let habit = service.create_habit(command).unwrap();
+        habits.habits.lock().unwrap()[0].created_at =
+            Utc.with_ymd_and_hms(2026, 1, 1, 9, 0, 0).unwrap();
+        // 14 successful days → raise.
+        for offset in 0..14 {
+            let day = today - Days::new(offset);
+            entries.entries.lock().unwrap().push(
+                HabitEntry::log(&habits.habits.lock().unwrap()[0], day, 20.0, "", Utc::now())
+                    .unwrap(),
+            );
+        }
+        let suggestion = service
+            .difficulty_suggestion(habit.id, today)
+            .unwrap()
+            .expect("raise suggestion");
+        assert!(suggestion.is_raise());
+        assert!(suggestion.suggested_target > 20.0);
+        assert_eq!(suggestion.due_days, 14);
+
+        // A second habit missed almost every day → lower.
+        let mut tough = NewHabit::simple("Бег");
+        tough.target = 10.0;
+        let tough_habit = service.create_habit(tough).unwrap();
+        habits.habits.lock().unwrap().iter_mut().for_each(|h| {
+            if h.id == tough_habit.id {
+                h.created_at = Utc.with_ymd_and_hms(2026, 1, 1, 9, 0, 0).unwrap();
+            }
+        });
+        let tough_full = habits
+            .habits
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|h| h.id == tough_habit.id)
+            .cloned()
+            .unwrap();
+        entries.entries.lock().unwrap().push(
+            HabitEntry::log(&tough_full, today - Days::new(1), 10.0, "", Utc::now()).unwrap(),
+        );
+        let lower = service
+            .difficulty_suggestion(tough_habit.id, today)
+            .unwrap()
+            .expect("lower suggestion");
+        assert!(!lower.is_raise());
+        assert!(lower.suggested_target < 10.0);
+        assert!(lower.suggested_target >= 1.0);
+    }
+
+    #[test]
+    fn negative_habit_counts_clean_days_and_resets_on_lapse() {
+        let habits = Arc::new(FakeHabitRepository::default());
+        let entries = Arc::new(FakeHabitEntryRepository::default());
+        let clock = fake_clock(
+            Utc.with_ymd_and_hms(2026, 2, 2, 10, 0, 0).unwrap(),
+            date(2026, 2, 2),
+        );
+        let service = HabitService::new(habits.clone(), entries.clone(), clock);
+        let mut command = NewHabit::simple("Без сахара");
+        command.negative = true;
+        let habit = service.create_habit(command).unwrap();
+        // The habit exists since Feb 1 so Feb 1 and Feb 2 are both due days.
+        habits.habits.lock().unwrap()[0].created_at =
+            Utc.with_ymd_and_hms(2026, 2, 1, 9, 0, 0).unwrap();
+        let day1 = date(2026, 2, 1);
+        let day2 = date(2026, 2, 2);
+        let day3 = date(2026, 2, 3);
+        // Clean day 1: checkbox logs a clean day with amount 0.
+        let entry = service.toggle_habit(habit.id, day1).unwrap().unwrap();
+        assert!(entry.completed);
+        assert!(entry.amount.abs() < 1e-9);
+        // No mark on day 2 still counts as a clean past day.
+        let board = service.today(day3, DayOfWeek::Monday).unwrap();
+        assert_eq!(board[0].current_streak, 2, "day1 + unmarked clean day2");
+        // A lapse today resets the current streak immediately.
+        service.log_habit(habit.id, day3, Some(1.0), "").unwrap();
+        let board = service.today(day3, DayOfWeek::Monday).unwrap();
+        assert_eq!(board[0].current_streak, 0);
+        assert!(!board[0].is_completed());
+        let overview = service.overview(false, day3, DayOfWeek::Monday).unwrap();
+        assert_eq!(overview[0].total_completed, 2);
+        assert!(!entries.entries.lock().unwrap().is_empty());
+        let _ = day2;
+    }
+
+    #[test]
+    fn next_action_suggests_next_unfinished_habit_in_routine() {
+        let (service, _, _) = service();
+        let mut first = NewHabit::simple("Зарядка");
+        first.routine = "morning".into();
+        let mut second = NewHabit::simple("Душ");
+        second.routine = "morning".into();
+        let mut evening = NewHabit::simple("Чтение");
+        evening.routine = "evening".into();
+        let first = service.create_habit(first).unwrap();
+        let second = service.create_habit(second).unwrap();
+        let _evening = service.create_habit(evening).unwrap();
+        // Manual order: first, second, evening.
+        let next = service
+            .next_action_after(first.id, date(2026, 2, 2), DayOfWeek::Monday)
+            .unwrap()
+            .expect("next habit");
+        assert_eq!(next.id, second.id);
+        // After the last habit of the routine there is no suggestion.
+        let none = service
+            .next_action_after(second.id, date(2026, 2, 2), DayOfWeek::Monday)
+            .unwrap();
+        assert!(none.is_none());
+    }
+
+    #[test]
+    fn reorder_habit_moves_inside_group_and_persists_order() {
+        let (service, _, _) = service();
+        let a = service.create_habit(NewHabit::simple("Первая")).unwrap();
+        let b = service.create_habit(NewHabit::simple("Вторая")).unwrap();
+        let c = service.create_habit(NewHabit::simple("Третья")).unwrap();
+        let names = |service: &HabitService| -> Vec<String> {
+            service
+                .list_habits(false)
+                .unwrap()
+                .into_iter()
+                .map(|habit| habit.name.to_string())
+                .collect()
+        };
+        assert_eq!(names(&service), vec!["Первая", "Вторая", "Третья"]);
+        assert!(service.reorder_habit(c.id, -1).unwrap());
+        assert_eq!(names(&service), vec!["Первая", "Третья", "Вторая"]);
+        assert!(!service.reorder_habit(a.id, -1).unwrap());
+        assert!(!service.reorder_habit(b.id, 1).unwrap());
+    }
+
+    #[test]
+    fn next_habit_link_is_validated_and_saved() {
+        let (service, habits, _) = service();
+        let first = service.create_habit(NewHabit::simple("Зарядка")).unwrap();
+        let mut second = NewHabit::simple("Душ");
+        second.next_habit_id = Some(first.id);
+        let second = service.create_habit(second).unwrap();
+        assert_eq!(second.next_habit_id, Some(first.id));
+        assert_eq!(
+            habits
+                .habits
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|h| h.id == second.id)
+                .unwrap()
+                .next_habit_id,
+            Some(first.id)
+        );
+
+        // Self-reference and unknown targets are rejected without writing.
+        let mut self_link = NewHabit::simple("Йога");
+        self_link.next_habit_id = Some(first.id);
+        let created = service.create_habit(self_link.clone()).unwrap();
+        let mut update = self_link;
+        update.next_habit_id = Some(created.id);
+        let error = service.update_habit(created.id, update).unwrap_err();
+        assert!(error.user_message().contains("сама для себя"));
+
+        let mut dangling = NewHabit::simple("Медитация");
+        dangling.next_habit_id = Some(HabitId::new());
+        let error = service.create_habit(dangling).unwrap_err();
+        assert!(error.user_message().contains("не найдена"));
+        assert_eq!(habits.habits.lock().unwrap().len(), 3);
+
+        // Clearing the link works and an edit keeps a valid link.
+        let mut cleared = NewHabit::simple("Душ");
+        cleared.next_habit_id = None;
+        let updated = service.update_habit(second.id, cleared).unwrap();
+        assert_eq!(updated.next_habit_id, None);
+    }
+
+    #[test]
+    fn unknown_habit_reports_not_found() {
+        let (service, _, _) = service();
+        let error = service
+            .log_habit(HabitId::new(), date(2026, 2, 2), None, "")
+            .unwrap_err();
+        assert!(matches!(error, AppError::NotFound(_)));
+    }
+}

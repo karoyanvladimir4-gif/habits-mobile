@@ -1,0 +1,437 @@
+import { ScrollView } from "std-widgets.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme.slint";
+import { HabitCard } from "../models.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { ActionButton, Card, Chip, ChoiceWrap, Divider, DraftField, EmptyState, SectionTitle, Tag, TextField, WideButton } from "../components.slint";
+
+// One habit inside the ledger sheet: colour mark, name, schedule & progress,
+// and a wrapping action row. Tapping the row opens the habit card overlay.
+component HabitListItem inherits Rectangle {
+    in property <HabitCard> data;
+    callback action(string);
+    callback edit(string);
+    callback pin(string);
+    callback delete-request(string);
+    callback delete-confirm(string);
+    callback cancel-delete();
+    callback opened(string);
+    callback moved(string, int);
+    callback selected-toggle(string);
+    callback header-toggle(string);
+
+    height: root.data.is-header
+        ? 50px
+        : content.preferred-height + (AppState.compact-cards ? 12px : 22px);
+    border-radius: 10px;
+    background: touch.pressed ? Theme.surface-alt : (root.data.selected ? Theme.accent-soft : transparent);
+    animate background { duration: Theme.animations ? 140ms : 0ms; }
+
+    touch := TouchArea {
+        clicked => {
+            if (root.data.is-header) {
+                root.header-toggle(root.data.name);
+            } else if (AppState.habits-selection-mode) {
+                root.selected-toggle(root.data.id);
+            } else {
+                root.opened(root.data.id);
+            }
+        }
+        mouse-cursor: pointer;
+    }
+
+    // ---- collapsible category header --------------------------------------
+    if root.data.is-header : HorizontalLayout {
+        height: 50px;
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.data.collapsed ? "▸" : "▾";
+            color: Theme.accent;
+            font-size: 16px * Theme.font-scale;
+            font-weight: 800;
+        }
+        Text {
+            text: root.data.name;
+            color: Theme.ink;
+            font-size: 15px * Theme.font-scale;
+            font-weight: 800;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Tag { label: root.data.header-count; kind: 1; }
+        ActionButton {
+            label: root.data.collapsed ? "▾" : "▴";
+            kind: 1;
+            compact: true;
+            clicked => { root.header-toggle(root.data.name); }
+        }
+    }
+
+    content := VerticalLayout {
+        visible: !root.data.is-header;
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: AppState.compact-cards ? 6px : 11px;
+        padding-bottom: AppState.compact-cards ? 6px : 8px;
+        spacing: AppState.compact-cards ? 3px : 6px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            if AppState.habits-selection-mode : ActionButton {
+                label: root.data.selected ? "✓" : "○";
+                kind: root.data.selected ? 0 : 1;
+                compact: true;
+                clicked => { root.selected-toggle(root.data.id); }
+            }
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 3px;
+                background: root.data.archived ? Theme.line-strong : root.data.color;
+                visible: !AppState.habits-selection-mode;
+            }
+            Text {
+                text: root.data.name;
+                color: root.data.archived ? Theme.muted : Theme.ink;
+                font-size: (AppState.compact-cards ? 14.5px : 16px) * Theme.font-scale;
+                font-weight: 700;
+                letter-spacing: -0.2px;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.data.streak != "" && !AppState.compact-cards : Tag { label: root.data.streak; kind: 1; }
+            Text {
+                text: root.data.target;
+                color: Theme.muted;
+                font-size: 12px * Theme.font-scale;
+                font-weight: 600;
+            }
+        }
+
+        if !AppState.compact-cards : Text {
+            text: root.data.progress == "" ? root.data.schedule : root.data.schedule + " · " + root.data.progress;
+            color: Theme.muted;
+            font-size: 12.5px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        if root.data.details != "" && !AppState.compact-cards : Text {
+            text: root.data.details;
+            color: Theme.faint;
+            font-size: 12px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+
+        if AppState.habits-selection-mode : Text {
+            text: root.data.selected ? "Выбрана для массового действия" : "Нажмите, чтобы выбрать";
+            color: root.data.selected ? Theme.accent : Theme.faint;
+            font-size: 11.5px * Theme.font-scale;
+        }
+
+        if AppState.confirm-delete-habit == root.data.id : HorizontalLayout {
+            spacing: 6px;
+            cross-axis-alignment: center;
+            Text {
+                text: I18n.k041;
+                color: Theme.danger;
+                font-size: Theme.text-sm;
+                font-weight: 700;
+                horizontal-stretch: 1;
+            }
+            ActionButton {
+                label: I18n.k042;
+                kind: 2;
+                compact: true;
+                clicked => { root.delete-confirm(root.data.id); }
+            }
+            ActionButton {
+                label: I18n.k043;
+                kind: 1;
+                compact: true;
+                clicked => { root.cancel-delete(); }
+            }
+        }
+        if !AppState.habits-selection-mode && AppState.confirm-delete-habit != root.data.id : FlexboxLayout {
+            spacing: 6px;
+            if !root.data.archived : ActionButton {
+                label: "↑";
+                kind: 1;
+                compact: true;
+                clicked => { root.moved(root.data.id, -1); }
+            }
+            if !root.data.archived : ActionButton {
+                label: "↓";
+                kind: 1;
+                compact: true;
+                clicked => { root.moved(root.data.id, 1); }
+            }
+            if !root.data.archived : ActionButton {
+                label: root.data.pinned ? I18n.k044 : I18n.k045;
+                kind: 1;
+                compact: true;
+                clicked => { root.pin(root.data.id); }
+            }
+            if !root.data.archived : ActionButton {
+                label: I18n.k046;
+                kind: 1;
+                compact: true;
+                clicked => { root.edit(root.data.id); }
+            }
+            if !root.data.has-entries : ActionButton {
+                label: I18n.k047;
+                kind: 1;
+                compact: true;
+                clicked => { root.delete-request(root.data.id); }
+            }
+            ActionButton {
+                label: root.data.archived ? I18n.k048 : I18n.k049;
+                kind: 1;
+                compact: true;
+                clicked => { root.action(root.data.id); }
+            }
+        }
+    }
+
+    // Hairline rule between rows of the ledger.
+    Rectangle {
+        x: 10px;
+        y: parent.height - 1px;
+        width: parent.width - 20px;
+        height: 1px;
+        background: Theme.line;
+    }
+}
+
+export component HabitsPage inherits Rectangle {
+    background: Theme.paper;
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        vertical-scrollbar-policy: always-on;
+
+        VerticalLayout {
+            alignment: start;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 14px;
+            padding-bottom: 28px;
+            spacing: 12px;
+
+            // ---- quick add: type a name and press Add (or Enter) ------------
+            // The detailed editor lives in its own full-screen layer, so adding
+            // a habit never requires scrolling through a long form.
+            Card {
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    DraftField {
+                        horizontal-stretch: 1;
+                        text <=> AppState.habit-draft-name;
+                        placeholder: I18n.k343;
+                        edited => { Actions.quick-add-name-edited(); }
+                    }
+                    ActionButton {
+                        label: I18n.k181;
+                        clicked => { Actions.quick-add-habit(); }
+                    }
+                }
+
+                WideButton {
+                    horizontal-stretch: 1;
+                    label: I18n.k344;
+                    kind: 1;
+                    compact: true;
+                    clicked => { Actions.open-habit-form(); }
+                }
+            }
+
+            // ---- suggested habits: one tap adds the habit right away --------
+            VerticalLayout {
+                spacing: 8px;
+                SectionTitle {
+                    text: I18n.k345;
+                    hint: I18n.k346;
+                }
+                if AppState.suggested-habits.length > 0 : FlexboxLayout {
+                    spacing: 8px;
+                    for suggestion in AppState.suggested-habits : Chip {
+                        label: suggestion.label;
+                        clicked => { Actions.quick-add-suggested(suggestion.index); }
+                    }
+                }
+                if AppState.suggested-habits.length == 0 : Text {
+                    text: I18n.k347;
+                    color: Theme.muted;
+                    font-size: 12.5px * Theme.font-scale;
+                    wrap: word-wrap;
+                    preferred-width: 0px;
+                }
+            }
+
+            // ---- ready-made habit sets: add a whole routine in one tap ------
+            if AppState.habit-sets.length > 0 : VerticalLayout {
+                spacing: 8px;
+                SectionTitle {
+                    text: "Наборы привычек";
+                    hint: "Добавьте готовый распорядок целиком — уже существующие привычки не дублируются.";
+                }
+                FlexboxLayout {
+                    spacing: 8px;
+                    for set-item in AppState.habit-sets : Chip {
+                        label: set-item.label;
+                        clicked => { Actions.quick-add-set(set-item.index); }
+                    }
+                }
+            }
+
+            // ---- search and category filters (only once habits exist) -------
+            if AppState.habits-total > 0 : VerticalLayout {
+                spacing: 8px;
+                TextField {
+                    text <=> AppState.habits-search;
+                    placeholder: I18n.k054;
+                    on-paper: true;
+                    input-kind: 3;
+                    edited => { Actions.run-habit-search(); }
+                    accepted => { Actions.run-habit-search(); }
+                }
+                if AppState.habit-categories.length > 1 : ChoiceWrap {
+                    options: AppState.habit-categories;
+                    current: AppState.habit-category-filter;
+                    picked(category) => { Actions.filter-habit-category(category); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    WideButton {
+                        horizontal-stretch: 1;
+                        label: AppState.habits-selection-mode
+                            ? "Завершить выбор (" + AppState.habits-selected-count + ")"
+                            : "Массовое редактирование";
+                        kind: AppState.habits-selection-mode ? 0 : 1;
+                        compact: true;
+                        clicked => { Actions.toggle-habit-selection-mode(); }
+                    }
+                }
+                if AppState.habits-selection-mode : Card {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: "Выбрано: " + AppState.habits-selected-count;
+                            color: Theme.ink;
+                            font-size: Theme.text-sm;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                        }
+                        ActionButton {
+                            label: "Все / снять";
+                            kind: 1;
+                            compact: true;
+                            clicked => { Actions.select-all-habits(); }
+                        }
+                    }
+                    FlexboxLayout {
+                        spacing: 6px;
+                        ActionButton { label: "В архив"; kind: 2; compact: true; clicked => { Actions.bulk-archive-habits(); } }
+                        ActionButton { label: "Закрепить"; kind: 1; compact: true; clicked => { Actions.bulk-pin-habits(true); } }
+                        ActionButton { label: "Открепить"; kind: 1; compact: true; clicked => { Actions.bulk-pin-habits(false); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+                        TextField {
+                            text <=> AppState.bulk-category;
+                            placeholder: "Новая категория";
+                            horizontal-stretch: 1;
+                        }
+                        ActionButton {
+                            label: "Назначить";
+                            kind: 1;
+                            compact: true;
+                            clicked => { Actions.bulk-set-category(); }
+                        }
+                    }
+                }
+            }
+
+            SectionTitle { text: I18n.k348; }
+
+            if AppState.habits.length == 0 : Card {
+                spacing: 4px;
+                EmptyState {
+                    title: AppState.habits-empty-title;
+                    body: AppState.habits-empty-body;
+                }
+            }
+
+            // Active habits live on one continuous ledger sheet.
+            if AppState.habits.length > 0 : Card {
+                content-padding: 4px;
+                spacing: 0px;
+                for habit in AppState.habits : HabitListItem {
+                    data: habit;
+                    action(id) => { Actions.archive-habit(id); }
+                    edit(id) => { Actions.edit-habit(id); }
+                    pin(id) => { Actions.toggle-habit-pin(id); }
+                    delete-request(id) => { Actions.request-delete-habit(id); }
+                    delete-confirm(id) => { Actions.delete-habit(id); }
+                    cancel-delete() => { Actions.cancel-delete-habit(); }
+                    opened(id) => { Actions.open-habit-detail(id); }
+                    moved(id, delta) => { Actions.move-habit(id, delta); }
+                    selected-toggle(id) => { Actions.toggle-habit-selected(id); }
+                    header-toggle(category) => { Actions.toggle-habit-category(category); }
+                }
+            }
+
+            if AppState.archived-habits.length > 0 : VerticalLayout {
+                spacing: 8px;
+                padding-top: 4px;
+                Divider {}
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    SectionTitle {
+                        horizontal-stretch: 1;
+                        text: I18n.k090;
+                        hint: I18n.k091;
+                    }
+                    ActionButton {
+                        label: AppState.show-archive ? I18n.k092 : I18n.k093;
+                        kind: 1;
+                        compact: true;
+                        clicked => { Actions.toggle-archive-visibility(); }
+                    }
+                }
+                if AppState.show-archive : Card {
+                    content-padding: 4px;
+                    spacing: 0px;
+                    for habit in AppState.archived-habits : HabitListItem {
+                        data: habit;
+                        action(id) => { Actions.unarchive-habit(id); }
+                        edit(id) => { Actions.edit-habit(id); }
+                        pin(id) => { Actions.toggle-habit-pin(id); }
+                        delete-request(id) => { Actions.request-delete-habit(id); }
+                        delete-confirm(id) => { Actions.delete-habit(id); }
+                        cancel-delete() => { Actions.cancel-delete-habit(); }
+                        opened(id) => { Actions.open-habit-detail(id); }
+                        moved(id, delta) => { Actions.move-habit(id, delta); }
+                        selected-toggle(id) => { Actions.toggle-habit-selected(id); }
+                        header-toggle(category) => { }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,267 @@
+// Every user intent is a typed event. Views invoke them, the Rust controller
+// subscribes once. Adding a feature means adding an action, not threading
+// callbacks through the component tree.
+export global Actions {
+    callback navigate(int);
+
+    // ---- window -----------------------------------------------------------
+    callback toggle-fullscreen();
+
+    // ---- today ------------------------------------------------------------
+    callback toggle-habit(string);
+    callback increment-habit(string);
+    callback decrement-habit(string);
+    callback mark-minimum-habit(string);
+    callback log-lapse-habit(string);
+    callback toggle-compact-cards();
+    callback open-sleep-form();
+    callback save-sleep();
+    callback cancel-sleep();
+    callback set-sleep-quality(int);
+    callback delete-sleep();
+    callback open-nap-form();
+    callback save-nap();
+    callback cancel-nap();
+    callback set-nap-quality(int);
+    callback delete-nap();
+    callback add-time();
+    callback delete-time(string);
+    callback set-time-category(int);
+    callback start-timer();
+    callback stop-timer();
+    callback cancel-timer();
+    callback set-time-minutes-preset(int);
+    callback pick-recent-activity(string);
+    callback edit-time(string);
+    callback cancel-time-edit();
+    callback open-journal();
+    callback dismiss-notification();
+    callback snooze-notification();
+    callback complete-notification();
+    callback skip-notification();
+    callback complete-all-habits();
+    callback toggle-hide-completed();
+    callback pause-timer();
+    callback resume-timer();
+    callback toggle-pomodoro();
+    callback quick-add-note();
+    callback open-quick-panel();
+    callback close-quick-panel();
+    callback quick-add-time();
+    callback quick-toggle-habit(string);
+    callback set-quick-time-category(int);
+    callback toast-action();
+
+    // ---- habits -----------------------------------------------------------
+    callback open-habit-form();
+    callback save-habit();
+    callback cancel-habit();
+    callback toggle-new-day(int);
+    callback archive-habit(string);
+    callback unarchive-habit(string);
+    callback edit-habit(string);
+    callback toggle-habit-pin(string);
+    // Quick add: a typed name, the Enter/newline hook of its field, and a
+    // one-tap starter habit picked from the suggested chips.
+    callback quick-add-habit();
+    callback quick-add-name-edited();
+    callback quick-add-suggested(int);
+    callback set-habit-color(int);
+    callback select-habit-routine(int);
+    callback toggle-habit-negative();
+    callback cycle-habit-next();
+    callback discard-habit-draft();
+    callback preview-habit-schedule();
+    callback quick-add-set(int);
+    callback move-habit(string, int);
+    callback toggle-habit-category(string);
+    callback toggle-habit-selection-mode();
+    callback toggle-habit-selected(string);
+    callback select-all-habits();
+    callback bulk-archive-habits();
+    callback bulk-pin-habits(bool);
+    callback bulk-set-category();
+    callback run-habit-search();
+    callback filter-habit-category(string);
+    callback request-delete-habit(string);
+    callback delete-habit(string);
+    callback cancel-delete-habit();
+    callback toggle-archive-visibility();
+    callback open-habit-detail(string);
+    callback close-habit-detail();
+    callback detail-mark-today();
+    callback detail-mark-yesterday();
+    callback detail-skip-today();
+    callback detail-pause-week();
+    callback detail-unpause();
+    callback detail-save-note();
+    callback detail-edit();
+    callback detail-accept-suggestion();
+    callback detail-dismiss-suggestion();
+    callback detail-toggle-day(string);
+
+    // ---- calendar ---------------------------------------------------------
+    callback calendar-prev();
+    callback calendar-next();
+    callback calendar-today();
+    callback select-day(string);
+    callback select-calendar-habit(string);
+    callback toggle-day-habit(string);
+    callback open-journal-for-selected();
+    callback set-calendar-mode(int);
+    callback calendar-goto-date();
+
+    // ---- journal ----------------------------------------------------------
+    callback journal-prev();
+    callback journal-next();
+    callback journal-today();
+    callback save-journal();
+    callback load-journal(string);
+    callback set-journal-mood(int);
+    callback run-journal-search();
+    callback filter-journal-tag(string);
+    callback apply-journal-prompt(int);
+    callback recount-journal();
+    callback request-delete-journal();
+    callback delete-journal();
+    callback cancel-delete-journal();
+    callback export-journal();
+    callback journal-edited();
+    callback set-journal-energy(int);
+    callback toggle-journal-pin();
+    callback open-journal-memory();
+
+    // ---- insights ---------------------------------------------------------
+    callback set-insights-period(int);
+    callback export-report(int);
+    callback set-insight-category(string);
+    callback toggle-charts-config();
+    callback step-charts-count(int);
+    callback toggle-chart-metric(int);
+    callback reset-charts();
+
+    // ---- settings & data --------------------------------------------------
+    callback create-backup();
+    callback create-encrypted-backup();
+    callback restore-encrypted-backup();
+    callback restore-backup(string);
+    callback cancel-restore();
+    callback request-delete-backup(string);
+    callback delete-backup(string);
+    callback cancel-delete-backup();
+    callback set-week-start(int);
+    callback toggle-notifications();
+    callback toggle-auto-backup();
+    callback toggle-auto-weekly-report();
+    callback save-settings();
+    callback check-database();
+    callback optimize-database();
+    callback export-all-data();
+    callback open-data-folder();
+    callback open-backups-folder();
+    callback toggle-animations();
+    callback toggle-settings-advanced();
+    callback run-settings-search();
+    callback set-settings-category(string);
+    callback toggle-settings-pin(string);
+    callback reset-settings-section(string);
+    callback toggle-autostart();
+    callback export-csv-bundle();
+    callback export-ics();
+    callback import-data();
+    callback export-diagnostics();
+    callback set-font-scale(int);
+    callback set-start-page(int);
+    callback set-language(int);
+    callback toggle-feature(int);
+    callback request-reset-settings();
+    callback confirm-reset-settings();
+    callback cancel-reset-settings();
+    callback replay-onboarding();
+
+    // ---- global search ----------------------------------------------------
+    callback run-search();
+    callback open-search-result(int, string);
+    callback quick-search-action(int, string);
+
+    // ---- weekly review ----------------------------------------------------
+    callback review-prev();
+    callback review-next();
+    callback review-current();
+    callback save-review-note();
+    callback review-note-edited();
+
+    // ---- onboarding & quick panel ----------------------------------------
+    callback onboarding-next();
+    callback toggle-onboarding-template(int);
+    callback onboarding-finish();
+    callback onboarding-skip();
+
+    // ---- personalization: home screen ------------------------------------
+    callback toggle-home-preview();
+    callback toggle-home-card(int);
+    callback move-home-card(int, int);
+    callback toggle-home-card-compact(int);
+    callback toggle-home-card-large(int);
+    callback reset-home-cards();
+    callback open-home-settings();
+
+    // ---- personalization: sleep ------------------------------------------
+    callback save-sleep-settings();
+    callback toggle-sleep-weekend();
+    callback toggle-sleep-weekend-day(int);
+    callback toggle-sleep-param(int);
+    callback toggle-sleep-multiple();
+    callback open-sleep-history();
+    callback close-sleep-history();
+    callback sleep-history-new();
+    callback sleep-history-edit(string);
+    callback sleep-history-cancel();
+    callback sleep-history-save();
+    callback sleep-history-delete(string);
+    callback set-sleep-form-kind(int);
+    callback set-sleep-form-quality(int);
+
+    // ---- personalization: analytics --------------------------------------
+    callback toggle-analytics-config();
+    callback toggle-analytics-block(int);
+    callback move-analytics-block(int, int);
+    callback toggle-analytics-block-compact(int);
+    callback reset-analytics-blocks();
+    callback refresh-insights();
+
+    // ---- personalization: notifications ----------------------------------
+    callback select-notification-rule(int);
+    callback toggle-notification-rule(int);
+    callback apply-notification-time();
+    callback toggle-notification-day(int);
+    callback set-notification-frequency(int);
+
+    // ---- personalization: appearance -------------------------------------
+    callback set-theme-mode(int);
+    callback set-palette(int);
+    callback set-accent-index(int);
+    callback pick-custom-color(int, int);
+    callback set-radius-slider(int);
+    callback set-radius(int);
+    callback set-density(int);
+    callback set-ui-size(int);
+    callback set-icon-style(int);
+    callback toggle-energy-saving();
+    callback toggle-custom-colors();
+    callback apply-custom-colors();
+    callback reset-custom-colors();
+
+    // ---- personalization: general ----------------------------------------
+    callback set-time-format(int);
+    callback set-date-format(int);
+    callback step-timezone(int);
+    callback reset-timezone();
+    callback toggle-auto-refresh();
+
+    // ---- personalization: habit form -------------------------------------
+    callback set-habit-icon(int);
+    callback set-habit-tracking-kind(int);
+    callback open-notifications-category();
+    callback system-theme-changed(bool);
+}

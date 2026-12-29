@@ -1,0 +1,318 @@
+import { Theme } from "../../theme.slint";
+import { I18n } from "../../i18n.slint";
+import { AppState } from "../../state.slint";
+import { Actions } from "../../actions.slint";
+import { ActionButton, Card, Chip, IconButton, Toggle, WideButton } from "../../components.slint";
+
+// Title block of a settings section with the "pin to favourites" star.
+export component SectionTop inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> hint: "";
+    in property <bool> pinned: false;
+    callback toggle-pin();
+
+    spacing: 8px;
+    cross-axis-alignment: start;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 4px;
+        Text {
+            text: root.title;
+            color: Theme.ink;
+            font-family: Theme.display-font;
+            font-size: Theme.text-xl;
+            font-weight: 700;
+            letter-spacing: -0.3px;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        if root.hint != "" : Text {
+            text: root.hint;
+            color: Theme.muted;
+            font-size: 12.5px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+    }
+    IconButton {
+        icon: 10;
+        active: root.pinned;
+        compact: true;
+        a11y: root.pinned ? "Убрать раздел из избранного" : "Закрепить раздел в избранном";
+        clicked => { root.toggle-pin(); }
+    }
+}
+
+// Bottom action that resets only this section to its default settings.
+export component SectionReset inherits HorizontalLayout {
+    callback reset();
+
+    alignment: end;
+    padding-top: 2px;
+    ActionButton {
+        label: "Сбросить раздел";
+        a11y: "Сбросить настройки этого раздела";
+        kind: 1;
+        compact: true;
+        clicked => { root.reset(); }
+    }
+}
+
+// Clickable row with title, explanation and a switch on the right.
+export component ToggleRow inherits Rectangle {
+    in property <string> title;
+    in property <string> hint: "";
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    height: max(56px, row.preferred-height + 12px);
+    border-radius: Theme.radius-md;
+    background: row-touch.pressed && root.enabled ? Theme.surface-alt : transparent;
+
+    row-touch := TouchArea {
+        clicked => { if (root.enabled) { root.toggled(); } }
+        mouse-cursor: pointer;
+    }
+
+    row := HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 10px;
+        cross-axis-alignment: center;
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                color: root.enabled ? Theme.ink : Theme.faint;
+                font-size: 14px * Theme.font-scale;
+                font-weight: 600;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+            if root.hint != "" : Text {
+                text: root.hint;
+                color: Theme.muted;
+                font-size: 12px * Theme.font-scale;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+        }
+        Toggle {
+            checked: root.checked;
+            enabled: root.enabled;
+            toggled => { root.toggled(); }
+        }
+    }
+}
+
+// Row of single-choice chips backed by an index (0-based).
+export component SegChips inherits FlexboxLayout {
+    in property <[string]> options;
+    in property <int> current: 0;
+    in property <bool> enabled: true;
+    callback picked(int);
+
+    spacing: 6px;
+
+    for option[idx] in root.options : Chip {
+        label: option;
+        selected: idx == root.current;
+        clicked => { if (root.enabled) { root.picked(idx); } }
+    }
+}
+
+// Custom stone slider with a 44 px touch lane (adapted from the original
+// Settings appearance slider). Emits live values while dragging.
+export component StepSlider inherits Rectangle {
+    in property <int> value: 100;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <int> step: 5;
+    callback changed(int);
+
+    property <length> inset: 14px;
+    property <float> ratio: clamp((root.value - root.minimum) / max(1, root.maximum - root.minimum), 0.0, 1.0);
+
+    height: 44px;
+    horizontal-stretch: 1;
+
+    function emit-from(x: length) {
+        let span = root.maximum - root.minimum;
+        let track = max(1px, root.width - 2 * root.inset);
+        let ratio = clamp((x - root.inset) / track, 0.0, 1.0);
+        let next = clamp(root.minimum + round(ratio * span / root.step) * root.step, root.minimum, root.maximum);
+        if (next != root.value) {
+            root.changed(next);
+        }
+    }
+
+    Rectangle {
+        x: root.inset;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 2 * root.inset;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.track;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * root.ratio;
+            height: parent.height;
+            border-radius: 3px;
+            background: Theme.accent;
+            animate width { duration: Theme.animations ? 90ms : 0ms; }
+        }
+    }
+
+    Rectangle {
+        x: root.inset + (parent.width - 2 * root.inset) * root.ratio - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        background: Theme.surface;
+        border-width: 3px;
+        border-color: Theme.accent;
+        drop-shadow-blur: Theme.energy-saving ? 0px : 8px;
+        drop-shadow-offset-y: Theme.energy-saving ? 0px : 2px;
+        drop-shadow-color: Theme.shadow;
+        animate x { duration: Theme.animations ? 90ms : 0ms; }
+    }
+
+    touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.emit-from(self.mouse-x); }
+        moved => { if (self.pressed) { root.emit-from(self.mouse-x); } }
+    }
+}
+
+// One local backup with inline restore / delete confirmation.
+export component BackupItem inherits Rectangle {
+    in property <string> id;
+    in property <string> created;
+    in property <string> size;
+
+    property <bool> confirming-restore: AppState.confirm-restore == root.id;
+    property <bool> confirming-delete: AppState.confirm-delete-backup == root.id;
+    property <bool> confirming: root.confirming-restore || root.confirming-delete;
+
+    height: content.preferred-height + 20px;
+    border-radius: 12px;
+    background: root.confirming ? Theme.danger-soft : Theme.surface-alt;
+    border-width: 1px;
+    border-color: root.confirming ? Theme.danger-line : transparent;
+
+    content := VerticalLayout {
+        padding: 10px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Text {
+                text: root.confirming-restore ? I18n.k246 : (root.confirming-delete ? I18n.k247 : root.created);
+                color: root.confirming ? Theme.danger : Theme.ink;
+                font-size: Theme.text-xs;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+            Text { text: root.size; color: Theme.muted; font-size: 11px * Theme.font-scale; }
+        }
+
+        if root.confirming-restore : HorizontalLayout {
+            spacing: 6px;
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k042;
+                kind: 2;
+                compact: true;
+                clicked => { Actions.restore-backup(root.id); }
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k043;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.cancel-restore(); }
+            }
+        }
+        if root.confirming-delete : HorizontalLayout {
+            spacing: 6px;
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k042;
+                kind: 2;
+                compact: true;
+                clicked => { Actions.delete-backup(root.id); }
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k043;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.cancel-delete-backup(); }
+            }
+        }
+        if !root.confirming : HorizontalLayout {
+            spacing: 6px;
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k248;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.restore-backup(root.id); }
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k047;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.request-delete-backup(root.id); }
+            }
+        }
+    }
+}
+
+// Small section heading inside a card.
+export component CardHeading inherits Text {
+    color: Theme.ink;
+    font-size: 14px * Theme.font-scale;
+    font-weight: 700;
+    wrap: word-wrap;
+    preferred-width: 0px;
+}
+
+// Quiet explanatory paragraph inside a card.
+export component CardHint inherits Text {
+    color: Theme.muted;
+    font-size: 12px * Theme.font-scale;
+    wrap: word-wrap;
+    preferred-width: 0px;
+}
+
+// Read-only value chip used for colored preview swatches.
+export component ColorDot inherits Rectangle {
+    in property <color> tone;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: root.tone;
+    border-width: 1px;
+    border-color: Theme.line;
+}

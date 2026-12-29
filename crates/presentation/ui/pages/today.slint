@@ -1,0 +1,1521 @@
+import { ScrollView } from "std-widgets.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme.slint";
+import { HabitRow, TimeRow } from "../models.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { ActionButton, Card, Chip, ChoiceWrap, Divider, EmptyState, FieldLabel, Icon, IconButton, Progress, RatingDots, RatingPicker, SectionTitle, TextField, WideButton } from "../components.slint";
+
+// One habit line in the Today ledger: a square "stamp" checkbox, the habit
+// icon/colour mark, name, schedule, target and an ember streak.
+component HabitLine inherits Rectangle {
+    in property <HabitRow> data;
+    callback toggled(string);
+    callback incremented(string);
+    callback decremented(string);
+    callback minimum(string);
+    callback lapsed(string);
+
+    height: AppState.compact-cards ? 48px : 60px;
+    border-radius: Theme.radius-sm;
+    background: touch.pressed ? Theme.surface-alt : (root.data.level == 4 ? Theme.good-soft : transparent);
+    animate background { duration: Theme.animations ? 140ms : 0ms; }
+
+    touch := TouchArea {
+        clicked => { root.toggled(root.data.id); }
+        mouse-cursor: pointer;
+    }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 2px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        // Stamp checkbox.
+        Rectangle {
+            width: 30px;
+            height: 30px;
+            border-radius: 9px;
+            background: root.data.done ? Theme.green : (root.data.skipped ? Theme.accent-soft : Theme.surface);
+            border-width: root.data.done ? 0px : 2px;
+            border-color: root.data.skipped ? Theme.accent : (touch.pressed ? Theme.accent : Theme.line-strong);
+            animate background, border-color { duration: Theme.animations ? 160ms : 0ms; easing: ease-out; }
+
+            if root.data.done : Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                icon: 9;
+                icon-size: 18px;
+                tint: Theme.on-green;
+            }
+            if root.data.skipped : Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 12px;
+                height: 3px;
+                border-radius: 1.5px;
+                background: Theme.accent;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 7px;
+                cross-axis-alignment: center;
+                // Custom habit icon in a soft colour tile, or the plain colour dot.
+                if root.data.icon > 0 : Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 7px;
+                    background: Theme.surface-alt;
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        icon: root.data.icon;
+                        icon-size: 15px;
+                        tint: root.data.color;
+                    }
+                }
+                if root.data.icon <= 0 : Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 2.5px;
+                    background: root.data.color;
+                }
+                Text {
+                    text: root.data.name;
+                    color: root.data.done || root.data.skipped ? Theme.muted : Theme.ink;
+                    font-size: (AppState.compact-cards ? 14px : 15px) * Theme.font-scale;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+            if !AppState.compact-cards : Text {
+                text: root.data.skipped
+                    ? I18n.k284
+                    : root.data.schedule
+                        + (root.data.level == 2 ? " · минимум" : "")
+                        + (root.data.level == 4 ? " · сверх цели" : "");
+                color: Theme.muted;
+                font-size: 12px * Theme.font-scale;
+                overflow: elide;
+            }
+        }
+
+        // Quantity and level controls are explicit buttons, never hidden
+        // behind a gesture.
+        if root.data.can-lapse && !root.data.skipped : ActionButton {
+            label: "срыв";
+            kind: 2;
+            compact: true;
+            clicked => { root.lapsed(root.data.id); }
+        }
+        if root.data.can-minimum && !root.data.skipped : ActionButton {
+            label: "мин";
+            kind: 1;
+            compact: true;
+            clicked => { root.minimum(root.data.id); }
+        }
+        if root.data.can-decrement && !root.data.skipped : ActionButton {
+            label: "−";
+            kind: 1;
+            compact: true;
+            clicked => { root.decremented(root.data.id); }
+        }
+        if root.data.can-increment && !root.data.skipped : ActionButton {
+            label: "+1";
+            kind: 1;
+            compact: true;
+            clicked => { root.incremented(root.data.id); }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+            alignment: center;
+            Text {
+                text: root.data.target;
+                color: Theme.muted;
+                font-size: 12px * Theme.font-scale;
+                font-weight: 500;
+                horizontal-alignment: right;
+            }
+            if root.data.streak != "" && !AppState.compact-cards : HorizontalLayout {
+                alignment: end;
+                spacing: 3px;
+                Icon {
+                    icon: 11;
+                    icon-size: 13px;
+                    tint: Theme.signal;
+                }
+                Text {
+                    text: root.data.streak;
+                    color: Theme.signal;
+                    font-size: 11.5px * Theme.font-scale;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// 0..100 scale on the ink panel: a norm tick at 60 and an ember value marker.
+component OverallScale inherits Rectangle {
+    in property <int> percent: 0;
+
+    height: 34px;
+
+    Rectangle {
+        y: 5px;
+        height: 6px;
+        width: parent.width;
+        border-radius: 3px;
+        background: Theme.masthead-line;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            height: parent.height;
+            width: max(0px, min(parent.width - 14px, (parent.width - 14px) * max(0, min(100, root.percent)) / 100));
+            border-radius: 3px;
+            background: Theme.masthead-ink;
+        }
+        Rectangle {
+            x: max(0px, min(parent.width - 14px, (parent.width - 14px) * max(0, min(100, root.percent)) / 100));
+            y: -4px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: Theme.signal-bright;
+            border-width: 2px;
+            border-color: Theme.masthead;
+        }
+        Rectangle {
+            x: (parent.width - 14px) * 60 / 100 + 6px;
+            width: 2px;
+            height: parent.height;
+            background: rgba(255, 255, 255, 0.42);
+        }
+    }
+    Text {
+        x: 0px;
+        y: 20px;
+        text: AppState.overall-min-label;
+        color: Theme.masthead-muted;
+        font-size: 10px * Theme.font-scale;
+        font-weight: 600;
+    }
+    norm-label := Text {
+        x: (parent.width - 14px) * 60 / 100 + 7px - self.width / 2;
+        y: 20px;
+        text: AppState.overall-norm-label;
+        color: Theme.masthead-ink;
+        font-size: 10px * Theme.font-scale;
+        font-weight: 700;
+    }
+    Text {
+        x: max(parent.width - self.width, norm-label.x + norm-label.width + 6px);
+        y: 20px;
+        text: AppState.overall-max-label;
+        color: Theme.masthead-muted;
+        font-size: 10px * Theme.font-scale;
+        font-weight: 600;
+    }
+}
+
+// One averaged component of the overall productivity score (0..100).
+component OverallPart inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <int> bar: 0;
+
+    horizontal-stretch: 1;
+    spacing: 4px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        cross-axis-alignment: end;
+        Text {
+            text: root.label;
+            color: Theme.masthead-muted;
+            font-size: 12px * Theme.font-scale;
+            font-weight: 600;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Text {
+            text: root.value;
+            color: Theme.masthead-ink;
+            font-size: 12.5px * Theme.font-scale;
+            font-weight: 700;
+        }
+    }
+    Rectangle {
+        height: 5px;
+        border-radius: 2.5px;
+        background: Theme.masthead-line;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * max(0, min(100, root.bar)) / 100;
+            height: parent.height;
+            border-radius: 2.5px;
+            background: Theme.masthead-ink;
+            animate width { duration: Theme.animations ? 260ms : 0ms; easing: ease-out; }
+        }
+    }
+}
+
+// "Day balance": overall productivity across the whole history and today's
+// focus in one charcoal instrument panel — the one dark block inside the scroll.
+component DayBalance inherits Rectangle {
+    in property <bool> compact-mode: false;
+
+    background: Theme.masthead;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.masthead-line;
+    drop-shadow-blur: Theme.energy-saving ? 0px : 20px;
+    drop-shadow-offset-y: Theme.energy-saving ? 0px : 6px;
+    drop-shadow-color: Theme.shadow;
+
+    VerticalLayout {
+        padding: Theme.energy-saving ? 12px : Theme.pad;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: end;
+            Text {
+                text: "Продуктивность в целом";
+                color: Theme.masthead-muted;
+                font-size: 12.5px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+            Text {
+                text: AppState.overall-value;
+                color: Theme.masthead-ink;
+                font-size: 38px * Theme.font-scale;
+                font-weight: 300;
+                letter-spacing: -1.5px;
+            }
+            Text {
+                text: AppState.overall-band;
+                color: Theme.signal-bright;
+                font-size: 13px * Theme.font-scale;
+                font-weight: 800;
+                vertical-alignment: bottom;
+            }
+        }
+
+        OverallScale { percent: AppState.overall-percent; }
+
+        HorizontalLayout {
+            spacing: 14px;
+            OverallPart { horizontal-stretch: 1; label: I18n.k107; value: AppState.overall-habit-value; bar: AppState.overall-habit-bar; }
+            if AppState.feature-time : OverallPart { horizontal-stretch: 1; label: I18n.k108; value: AppState.overall-time-value; bar: AppState.overall-time-bar; }
+            if AppState.feature-sleep : OverallPart { horizontal-stretch: 1; label: I18n.k103; value: AppState.overall-sleep-value; bar: AppState.overall-sleep-bar; }
+        }
+        if !root.compact-mode && AppState.overall-hint != "" : Text {
+            text: AppState.overall-hint;
+            color: Theme.masthead-muted;
+            font-size: 11px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+
+        Rectangle { height: 1px; background: Theme.masthead-line; }
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: end;
+            Text {
+                text: I18n.k285;
+                color: Theme.masthead-muted;
+                font-size: 12.5px * Theme.font-scale;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: AppState.today-score-label;
+                color: Theme.masthead-ink;
+                font-size: 26px * Theme.font-scale;
+                font-weight: 300;
+                letter-spacing: -0.5px;
+            }
+            Text {
+                text: I18n.k286;
+                color: Theme.masthead-muted;
+                font-size: 12px * Theme.font-scale;
+                vertical-alignment: bottom;
+            }
+        }
+        Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.masthead-line;
+            Rectangle {
+                width: parent.width * max(0, min(100, AppState.today-score)) / 100;
+                height: parent.height;
+                border-radius: 3px;
+                background: Theme.signal-bright;
+                animate width { duration: Theme.animations ? 260ms : 0ms; easing: ease-out; }
+            }
+        }
+        if !root.compact-mode : Text {
+            text: AppState.today-score-hint;
+            color: Theme.masthead-muted;
+            font-size: 11.5px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+    }
+}
+
+// Generic statistic tile: quiet label, a large figure and an optional hint.
+component TileCard inherits Card {
+    in property <string> label;
+    in property <string> value;
+    in property <string> hint: "";
+    in property <bool> compact-mode: false;
+    in property <bool> large-mode: false;
+    in property <bool> highlight: false;
+
+    spacing: root.compact-mode ? 4px : 7px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    Text {
+        text: root.label;
+        color: Theme.muted;
+        font-size: 12px * Theme.font-scale;
+        font-weight: 700;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+    Text {
+        text: root.value;
+        color: root.highlight ? Theme.good : Theme.ink;
+        font-size: (root.large-mode ? 34px : (root.compact-mode ? 22px : 27px)) * Theme.font-scale;
+        font-weight: 300;
+        letter-spacing: -0.6px;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+    if !root.compact-mode && root.hint != "" : Text {
+        text: root.hint;
+        color: Theme.muted;
+        font-size: 12px * Theme.font-scale;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+}
+
+// Statistic tile with a progress meter (daily goals, overall progress).
+component MeterCard inherits Card {
+    in property <string> label;
+    in property <string> value;
+    in property <int> percent: 0;
+    in property <string> hint: "";
+    in property <bool> compact-mode: false;
+    in property <bool> large-mode: false;
+
+    spacing: root.compact-mode ? 5px : 8px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    HorizontalLayout {
+        spacing: 8px;
+        cross-axis-alignment: end;
+        Text {
+            text: root.label;
+            color: Theme.muted;
+            font-size: 12.5px * Theme.font-scale;
+            font-weight: 700;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        Text {
+            text: root.value;
+            color: Theme.ink;
+            font-size: (root.large-mode ? 34px : 26px) * Theme.font-scale;
+            font-weight: 300;
+            letter-spacing: -0.5px;
+        }
+    }
+    Progress {
+        value: root.percent;
+        tone: root.percent >= 100 ? Theme.green : Theme.accent;
+    }
+    if !root.compact-mode && root.hint != "" : Text {
+        text: root.hint;
+        color: Theme.muted;
+        font-size: 12px * Theme.font-scale;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+}
+
+// Statistic tile with a value, a context line and a detail line.
+component StatCard inherits Card {
+    in property <string> label;
+    in property <string> value;
+    in property <string> hint;
+    in property <string> detail;
+    in property <bool> compact-mode: false;
+    in property <bool> large-mode: false;
+
+    spacing: root.compact-mode ? 4px : 6px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    Text {
+        text: root.label;
+        color: Theme.muted;
+        font-size: 12px * Theme.font-scale;
+        font-weight: 700;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+    Text {
+        text: root.value;
+        color: Theme.ink;
+        font-size: (root.large-mode ? 34px : (root.compact-mode ? 22px : 28px)) * Theme.font-scale;
+        font-weight: 300;
+        letter-spacing: -0.6px;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+    if !root.compact-mode && root.hint != "" : Text {
+        text: root.hint;
+        color: Theme.ink;
+        font-size: 12.5px * Theme.font-scale;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+    if !root.compact-mode && root.detail != "" : Text {
+        text: root.detail;
+        color: Theme.muted;
+        font-size: 12px * Theme.font-scale;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+}
+
+// 5-week habit calendar card.
+component HabitCalendarCard inherits Card {
+    in property <bool> compact-mode: false;
+
+    spacing: 8px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    Text {
+        text: "Календарь привычек";
+        color: Theme.ink;
+        font-size: Theme.text-lg;
+        font-family: Theme.display-font;
+        font-weight: 700;
+        letter-spacing: -0.2px;
+    }
+    VerticalLayout {
+        spacing: 4px;
+        for row in 5 : HorizontalLayout {
+            spacing: 4px;
+            for col in 7 : Rectangle {
+                property <int> level: AppState.home-calendar-cells[row * 7 + col].level;
+                horizontal-stretch: 1;
+                height: 16px;
+                border-radius: 4px;
+                background: self.level == 3 ? Theme.accent : (self.level == 2 ? Theme.accent-soft : (self.level == 1 ? Theme.danger-soft : Theme.track));
+            }
+        }
+    }
+    if !root.compact-mode && AppState.home-calendar-hint != "" : Text {
+        text: AppState.home-calendar-hint;
+        color: Theme.muted;
+        font-size: 12px * Theme.font-scale;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+}
+
+// 7-day sleep bar chart.
+component SleepChartCard inherits Card {
+    in property <bool> compact-mode: false;
+
+    spacing: 8px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    Text {
+        text: "График сна за 7 дней";
+        color: Theme.ink;
+        font-size: Theme.text-lg;
+        font-family: Theme.display-font;
+        font-weight: 700;
+        letter-spacing: -0.2px;
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        height: 56px;
+        for bar in AppState.home-sleep-bars : Rectangle {
+            horizontal-stretch: 1;
+            height: max(4px, 56px * min(100, max(0, bar.value)) / 100);
+            border-radius: 3px;
+            background: bar.color;
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        for bar in AppState.home-sleep-bars : Text {
+            text: bar.label;
+            color: Theme.faint;
+            font-size: 10px * Theme.font-scale;
+            horizontal-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    if !root.compact-mode && AppState.home-sleep-chart-hint != "" : Text {
+        text: AppState.home-sleep-chart-hint;
+        color: Theme.muted;
+        font-size: 12px * Theme.font-scale;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+}
+
+// Today's habits that have a reminder time, sorted by time.
+component UpcomingCard inherits Card {
+    in property <bool> compact-mode: false;
+
+    spacing: 6px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    Text {
+        text: "Ближайшие привычки";
+        color: Theme.ink;
+        font-size: Theme.text-lg;
+        font-family: Theme.display-font;
+        font-weight: 700;
+        letter-spacing: -0.2px;
+    }
+    if AppState.home-upcoming.length == 0 : Text {
+        text: AppState.home-upcoming-empty;
+        color: Theme.muted;
+        font-size: 12.5px * Theme.font-scale;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+    for row in AppState.home-upcoming : HorizontalLayout {
+        spacing: 8px;
+        cross-axis-alignment: center;
+        Text {
+            text: row.label;
+            color: Theme.accent-strong;
+            font-size: 12.5px * Theme.font-scale;
+            font-weight: 700;
+            width: 62px;
+        }
+        Text {
+            text: row.value;
+            color: Theme.ink;
+            font-size: 13px * Theme.font-scale;
+            font-weight: 600;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if !root.compact-mode : Text {
+            text: row.hint;
+            color: Theme.muted;
+            font-size: 11.5px * Theme.font-scale;
+        }
+    }
+}
+
+component SleepCard inherits Card {
+    in property <bool> compact-mode: false;
+    spacing: 9px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    HorizontalLayout {
+        spacing: 8px;
+        cross-axis-alignment: center;
+        Icon { icon: 16; icon-size: 20px; tint: Theme.indigo; }
+        Text {
+            text: I18n.k287;
+            color: Theme.ink;
+            font-size: Theme.text-lg;
+            font-family: Theme.display-font;
+            font-weight: 700;
+            letter-spacing: -0.2px;
+            horizontal-stretch: 1;
+        }
+        ActionButton {
+            label: "История";
+            kind: 1;
+            compact: true;
+            a11y: "История сна и ручное добавление";
+            clicked => { Actions.open-sleep-history(); }
+        }
+    }
+    Text {
+        text: AppState.sleep-last-night;
+        color: Theme.ink;
+        font-size: (root.compact-mode ? 24px : 32px) * Theme.font-scale;
+        font-weight: 300;
+        letter-spacing: -0.8px;
+    }
+    if (AppState.sleep-show-bedtime || AppState.sleep-show-wake) && AppState.sleep-window-label != "" : Text {
+        text: AppState.sleep-window-label;
+        color: Theme.muted;
+        font-size: 12.5px * Theme.font-scale;
+        font-weight: 600;
+    }
+    if AppState.sleep-show-quality || (AppState.sleep-show-consistency && !root.compact-mode) : HorizontalLayout {
+        spacing: 8px;
+        cross-axis-alignment: center;
+        if AppState.sleep-show-quality : RatingDots { value: AppState.sleep-quality; tone: Theme.indigo; }
+        if AppState.sleep-show-consistency && !root.compact-mode : Text {
+            text: AppState.sleep-consistency;
+            color: Theme.muted;
+            font-size: 12px * Theme.font-scale;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+
+    if AppState.sleep-show-goal && AppState.sleep-goal-label != "" : HorizontalLayout {
+        spacing: 7px;
+        cross-axis-alignment: center;
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 2.5px;
+            background: AppState.sleep-goal-met ? Theme.green : Theme.line-strong;
+        }
+        Text {
+            text: AppState.sleep-goal-label;
+            color: AppState.sleep-goal-met ? Theme.good : Theme.muted;
+            font-size: 12.5px * Theme.font-scale;
+            font-weight: AppState.sleep-goal-met ? 700 : 400;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    if AppState.sleep-show-debt && !root.compact-mode && AppState.sleep-debt-label != "" : Text {
+        text: AppState.sleep-debt-label;
+        color: Theme.muted;
+        font-size: 12px * Theme.font-scale;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+
+    if AppState.show-sleep-form : VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                FieldLabel { text: I18n.k288; }
+                TextField { text <=> AppState.sleep-bedtime; placeholder: "23:00"; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                FieldLabel { text: I18n.k289; }
+                TextField { text <=> AppState.sleep-wake; placeholder: "07:00"; }
+            }
+        }
+        if AppState.sleep-show-quality : VerticalLayout {
+            spacing: 6px;
+            FieldLabel { text: I18n.k290; }
+            RatingPicker {
+                value: AppState.sleep-quality-input;
+                picked(value) => { Actions.set-sleep-quality(value); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k031;
+                clicked => { Actions.save-sleep(); }
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k043;
+                kind: 1;
+                clicked => { Actions.cancel-sleep(); }
+            }
+        }
+    }
+
+    if !AppState.show-sleep-form : VerticalLayout {
+        spacing: 8px;
+        if AppState.feature-naps && AppState.nap-exists : HorizontalLayout {
+            spacing: 6px;
+            cross-axis-alignment: center;
+            Text {
+                text: AppState.nap-summary;
+                color: Theme.muted;
+                font-size: 12px * Theme.font-scale;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            IconButton {
+                compact: true;
+                kind: 2;
+                icon: 19;
+                a11y: "Удалить дневной сон";
+                clicked => { Actions.delete-nap(); }
+            }
+        }
+        if AppState.feature-naps && AppState.show-nap-form : VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    FieldLabel { text: I18n.k291; }
+                    TextField { text <=> AppState.nap-start; placeholder: "14:00"; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    FieldLabel { text: I18n.k292; }
+                    TextField { text <=> AppState.nap-end; placeholder: "14:30"; }
+                }
+            }
+            if AppState.sleep-show-quality : VerticalLayout {
+                spacing: 6px;
+                FieldLabel { text: I18n.k290; }
+                RatingPicker {
+                    value: AppState.nap-quality;
+                    picked(value) => { Actions.set-nap-quality(value); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                WideButton {
+                    horizontal-stretch: 1;
+                    label: I18n.k031;
+                    clicked => { Actions.save-nap(); }
+                }
+                WideButton {
+                    horizontal-stretch: 1;
+                    label: I18n.k043;
+                    kind: 1;
+                    clicked => { Actions.cancel-nap(); }
+                }
+            }
+        }
+        if AppState.feature-naps && !AppState.show-nap-form : FlexboxLayout {
+            spacing: 6px;
+            ActionButton {
+                label: AppState.nap-exists && AppState.sleep-multiple-periods ? "+ Ещё дневной сон" : I18n.k293;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.open-nap-form(); }
+            }
+        }
+    }
+
+    if !AppState.show-sleep-form : HorizontalLayout {
+        spacing: 8px;
+        cross-axis-alignment: center;
+        WideButton {
+            horizontal-stretch: 1;
+            label: I18n.k294;
+            kind: AppState.sleep-has-record ? 1 : 0;
+            clicked => { Actions.open-sleep-form(); }
+        }
+        if AppState.sleep-has-record : ActionButton {
+            label: I18n.k047;
+            kind: 1;
+            compact: true;
+            clicked => { Actions.delete-sleep(); }
+        }
+    }
+}
+
+component TimeLegend inherits HorizontalLayout {
+    in property <color> swatch;
+    in property <string> label;
+
+    spacing: 6px;
+    cross-axis-alignment: center;
+    horizontal-stretch: 1;
+
+    Rectangle {
+        width: 8px;
+        height: 8px;
+        border-radius: 2.5px;
+        background: root.swatch;
+    }
+    Text {
+        text: root.label;
+        color: Theme.muted;
+        font-size: 11.5px * Theme.font-scale;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+}
+
+component TimeCard inherits Card {
+    in property <bool> compact-mode: false;
+    spacing: 10px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    SectionTitle {
+        text: I18n.k302;
+        hint: "";
+    }
+
+    Rectangle {
+        height: 10px;
+        border-radius: 5px;
+        background: Theme.track;
+        clip: true;
+
+        Rectangle {
+            x: 0;
+            height: parent.height;
+            width: parent.width * AppState.time-useful-pct / 100;
+            background: Theme.accent;
+        }
+        Rectangle {
+            x: parent.width * AppState.time-useful-pct / 100;
+            height: parent.height;
+            width: parent.width * AppState.time-neutral-pct / 100;
+            background: Theme.neutral-bar;
+        }
+        Rectangle {
+            x: parent.width * (AppState.time-useful-pct + AppState.time-neutral-pct) / 100;
+            height: parent.height;
+            width: parent.width * AppState.time-wasted-pct / 100;
+            background: Theme.warning;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        TimeLegend { horizontal-stretch: 1; swatch: Theme.accent; label: AppState.time-useful-label; }
+        TimeLegend { horizontal-stretch: 1; swatch: Theme.neutral-bar; label: AppState.time-neutral-label; }
+        TimeLegend { horizontal-stretch: 1; swatch: Theme.warning; label: AppState.time-wasted-label; }
+    }
+
+    if AppState.time-goal-label != "" : VerticalLayout {
+        spacing: 5px;
+        Text {
+            text: AppState.time-goal-label;
+            color: AppState.time-goal-met ? Theme.good : Theme.ink;
+            font-size: 12.5px * Theme.font-scale;
+            font-weight: AppState.time-goal-met ? 700 : 500;
+        }
+        Progress {
+            value: AppState.time-goal-pct;
+            tone: AppState.time-goal-met ? Theme.green : Theme.accent;
+        }
+        if !root.compact-mode && AppState.time-week-summary != "" : Text {
+            text: AppState.time-week-summary;
+            color: Theme.faint;
+            font-size: 11.5px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        if AppState.time-weekly-goal != "" : Text {
+            text: AppState.time-weekly-goal;
+            color: Theme.faint;
+            font-size: 11.5px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        if AppState.time-limit-warning != "" : Text {
+            text: AppState.time-limit-warning;
+            color: Theme.danger;
+            font-size: 12px * Theme.font-scale;
+            font-weight: 700;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        cross-axis-alignment: center;
+        TextField {
+            text <=> AppState.new-time-activity;
+            placeholder: I18n.k179;
+            horizontal-stretch: 2;
+        }
+        TextField {
+            text <=> AppState.new-time-minutes;
+            placeholder: I18n.k180;
+            horizontal-stretch: 1;
+            input-kind: 1;
+        }
+        ActionButton {
+            label: AppState.time-edit-mode ? I18n.k031 : "+";
+            kind: AppState.time-edit-mode ? 0 : 1;
+            clicked => { Actions.add-time(); }
+        }
+    }
+    if AppState.time-edit-mode : WideButton {
+        horizontal-stretch: 1;
+        label: I18n.k043;
+        kind: 1;
+        compact: true;
+        clicked => { Actions.cancel-time-edit(); }
+    }
+
+    if AppState.time-timer-running : Rectangle {
+        border-radius: Theme.radius-md;
+        background: Theme.surface-alt;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 2.5px;
+                    background: AppState.time-timer-paused ? Theme.warning : Theme.green;
+                }
+                Text {
+                    text: AppState.time-timer-label;
+                    color: Theme.ink;
+                    font-size: Theme.text-sm;
+                    font-weight: 700;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                cross-axis-alignment: center;
+                if AppState.time-timer-paused : WideButton {
+                    horizontal-stretch: 1;
+                    label: I18n.k304;
+                    compact: true;
+                    clicked => { Actions.resume-timer(); }
+                }
+                if !AppState.time-timer-paused : WideButton {
+                    horizontal-stretch: 1;
+                    label: I18n.k305;
+                    kind: 1;
+                    compact: true;
+                    clicked => { Actions.pause-timer(); }
+                }
+                WideButton {
+                    horizontal-stretch: 1;
+                    label: I18n.k306;
+                    compact: true;
+                    clicked => { Actions.stop-timer(); }
+                }
+                ActionButton {
+                    label: I18n.k043;
+                    kind: 1;
+                    compact: true;
+                    clicked => { Actions.cancel-timer(); }
+                }
+            }
+        }
+    }
+    if !AppState.time-timer-running : HorizontalLayout {
+        spacing: 6px;
+        cross-axis-alignment: center;
+        WideButton {
+            horizontal-stretch: 1;
+            label: I18n.k307;
+            compact: true;
+            kind: 0;
+            clicked => { Actions.start-timer(); }
+        }
+        if AppState.feature-pomodoro : WideButton {
+            horizontal-stretch: 1;
+            label: AppState.pomodoro-enabled ? I18n.k308 : AppState.pomodoro-label;
+            kind: AppState.pomodoro-enabled ? 0 : 1;
+            compact: true;
+            clicked => { Actions.toggle-pomodoro(); }
+        }
+    }
+
+    ChoiceWrap {
+        options: [I18n.k311, I18n.k312, I18n.k313, I18n.k314];
+        current: "";
+        picked(option) => {
+            if (option == I18n.k311) { Actions.set-time-minutes-preset(15); }
+            if (option == I18n.k312) { Actions.set-time-minutes-preset(30); }
+            if (option == I18n.k313) { Actions.set-time-minutes-preset(45); }
+            if (option == I18n.k314) { Actions.set-time-minutes-preset(60); }
+        }
+    }
+
+    if !root.compact-mode && AppState.time-recent.length > 0 : ChoiceWrap {
+        options: AppState.time-recent;
+        current: "";
+        picked(item) => { Actions.pick-recent-activity(item); }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        Chip {
+            label: I18n.k182;
+            selected: AppState.new-time-category == 0;
+            clicked => { Actions.set-time-category(0); }
+        }
+        Chip {
+            label: I18n.k183;
+            selected: AppState.new-time-category == 1;
+            clicked => { Actions.set-time-category(1); }
+        }
+        Chip {
+            label: I18n.k184;
+            selected: AppState.new-time-category == 2;
+            clicked => { Actions.set-time-category(2); }
+        }
+    }
+
+    if AppState.time-entries.length > 0 : VerticalLayout {
+        spacing: 2px;
+        for entry in AppState.time-entries : Rectangle {
+            height: 52px;
+            border-radius: 10px;
+            background: transparent;
+
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 0px;
+                spacing: 6px;
+                cross-axis-alignment: center;
+
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 2.5px;
+                    background: entry.category == 0 ? Theme.accent : (entry.category == 1 ? Theme.neutral-bar : Theme.warning);
+                }
+                Text {
+                    text: entry.activity;
+                    color: Theme.ink;
+                    font-size: Theme.text-sm;
+                    font-weight: 500;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: entry.minutes;
+                    color: Theme.muted;
+                    font-size: 12px * Theme.font-scale;
+                    font-weight: 600;
+                }
+                ActionButton {
+                    label: I18n.k316;
+                    kind: 1;
+                    compact: true;
+                    clicked => { Actions.edit-time(entry.id); }
+                }
+                IconButton {
+                    compact: true;
+                    kind: 2;
+                    icon: 19;
+                    clicked => { Actions.delete-time(entry.id); }
+                }
+            }
+        }
+    }
+}
+
+component JournalCard inherits Card {
+    in property <bool> compact-mode: false;
+    spacing: 9px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    Text {
+        text: I18n.k199;
+        color: Theme.ink;
+        font-size: Theme.text-lg;
+        font-family: Theme.display-font;
+        font-weight: 700;
+        letter-spacing: -0.2px;
+    }
+    if !root.compact-mode : Text {
+        text: AppState.journal-excerpt;
+        color: Theme.muted;
+        font-size: Theme.text-body;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        cross-axis-alignment: center;
+        TextField {
+            text <=> AppState.quick-note;
+            placeholder: I18n.k317;
+            horizontal-stretch: 1;
+        }
+        ActionButton {
+            label: I18n.k177;
+            kind: 1;
+            clicked => { Actions.quick-add-note(); }
+        }
+    }
+    WideButton {
+        horizontal-stretch: 1;
+        label: I18n.k318;
+        compact: true;
+        kind: 0;
+        clicked => { Actions.open-journal(); }
+    }
+}
+
+component HabitsCard inherits Card {
+    in property <bool> compact-mode: false;
+    spacing: 8px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    HorizontalLayout {
+        spacing: 8px;
+        cross-axis-alignment: center;
+        Text {
+            text: I18n.k185;
+            color: Theme.ink;
+            font-size: Theme.text-lg;
+            font-family: Theme.display-font;
+            font-weight: 700;
+            letter-spacing: -0.2px;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Text {
+            text: AppState.habits-summary;
+            color: Theme.muted;
+            font-size: 12px * Theme.font-scale;
+            font-weight: 500;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+    }
+    if !root.compact-mode : VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k295;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.complete-all-habits(); }
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: AppState.hide-completed ? I18n.k296 : I18n.k297;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.toggle-hide-completed(); }
+            }
+        }
+        Divider {}
+    }
+
+    if AppState.today-habits.length == 0 : EmptyState {
+        title: AppState.habits-summary == "0 из 0 отмечено" ? I18n.k298 : I18n.k299;
+        body: AppState.habits-summary == "0 из 0 отмечено" ? I18n.k300 : I18n.k301;
+    }
+
+    for habit in AppState.today-habits : HabitLine {
+        data: habit;
+        toggled(id) => { Actions.toggle-habit(id); }
+        incremented(id) => { Actions.increment-habit(id); }
+        decremented(id) => { Actions.decrement-habit(id); }
+        minimum(id) => { Actions.mark-minimum-habit(id); }
+        lapsed(id) => { Actions.log-lapse-habit(id); }
+    }
+}
+
+// One home-screen card chosen by its catalog id. Every card disappears
+// completely when disabled, so remaining cards move up without gaps.
+component HomeCardSlot inherits VerticalLayout {
+    in property <int> card-id: 0;
+
+    spacing: Theme.gap;
+
+    if root.card-id == 0 : HabitsCard {
+        compact-mode: AppState.home-compact[0];
+    }
+    if root.card-id == 1 : TileCard {
+        label: "Активные привычки";
+        value: AppState.home-active-habits;
+        hint: AppState.home-active-habits-hint;
+        compact-mode: AppState.home-compact[1];
+        large-mode: AppState.home-large[1];
+    }
+    if root.card-id == 2 : MeterCard {
+        label: "Выполнение дневных целей";
+        value: AppState.home-daily-goals-label;
+        percent: AppState.home-daily-goals-pct;
+        hint: AppState.home-daily-goals-hint;
+        compact-mode: AppState.home-compact[2];
+        large-mode: AppState.home-large[2];
+    }
+    if root.card-id == 3 : TileCard {
+        label: "Серия дней";
+        value: AppState.home-streak-value;
+        hint: AppState.home-streak-hint;
+        compact-mode: AppState.home-compact[3];
+        large-mode: AppState.home-large[3];
+    }
+    if root.card-id == 4 : TileCard {
+        label: "Выполнено задач";
+        value: AppState.home-tasks-done;
+        hint: AppState.home-tasks-done-hint;
+        compact-mode: AppState.home-compact[4];
+        large-mode: AppState.home-large[4];
+    }
+    if root.card-id == 5 : HabitCalendarCard {
+        compact-mode: AppState.home-compact[5];
+    }
+    if root.card-id == 6 : StatCard {
+        label: "Статистика за день";
+        value: AppState.home-stat-day-value;
+        hint: AppState.home-stat-day-hint;
+        detail: AppState.home-stat-day-detail;
+        compact-mode: AppState.home-compact[6];
+        large-mode: AppState.home-large[6];
+    }
+    if root.card-id == 7 : StatCard {
+        label: "Статистика за неделю";
+        value: AppState.home-stat-week-value;
+        hint: AppState.home-stat-week-hint;
+        detail: AppState.home-stat-week-detail;
+        compact-mode: AppState.home-compact[7];
+        large-mode: AppState.home-large[7];
+    }
+    if root.card-id == 8 : StatCard {
+        label: "Статистика за месяц";
+        value: AppState.home-stat-month-value;
+        hint: AppState.home-stat-month-hint;
+        detail: AppState.home-stat-month-detail;
+        compact-mode: AppState.home-compact[8];
+        large-mode: AppState.home-large[8];
+    }
+    if root.card-id == 9 : TileCard {
+        label: "Напоминания";
+        value: AppState.home-reminders-next;
+        hint: AppState.home-reminders-hint;
+        compact-mode: AppState.home-compact[9];
+        large-mode: AppState.home-large[9];
+    }
+    if root.card-id == 10 : UpcomingCard {
+        compact-mode: AppState.home-compact[10];
+    }
+    if root.card-id == 11 : MeterCard {
+        label: "Общий прогресс";
+        value: AppState.home-overall-value;
+        percent: AppState.home-overall-percent;
+        hint: AppState.home-overall-hint;
+        compact-mode: AppState.home-compact[11];
+        large-mode: AppState.home-large[11];
+    }
+    if root.card-id == 12 : DayBalance {
+        compact-mode: AppState.home-compact[12];
+    }
+    if root.card-id == 13 : SleepCard {
+        compact-mode: AppState.home-compact[13];
+    }
+    if root.card-id == 14 : TileCard {
+        label: "Длительность сна";
+        value: AppState.home-sleep-duration;
+        hint: AppState.home-sleep-duration-hint;
+        compact-mode: AppState.home-compact[14];
+        large-mode: AppState.home-large[14];
+    }
+    if root.card-id == 15 : TileCard {
+        label: "Время пробуждения";
+        value: AppState.home-sleep-wake;
+        hint: AppState.home-sleep-wake-hint;
+        compact-mode: AppState.home-compact[15];
+        large-mode: AppState.home-large[15];
+    }
+    if root.card-id == 16 : TileCard {
+        label: "Рекомендуемая длительность сна";
+        value: AppState.home-sleep-goal-value;
+        hint: AppState.home-sleep-goal-hint;
+        highlight: AppState.home-sleep-goal-met;
+        compact-mode: AppState.home-compact[16];
+        large-mode: AppState.home-large[16];
+    }
+    if root.card-id == 17 : TileCard {
+        label: "До сна осталось";
+        value: AppState.home-sleep-left;
+        hint: AppState.home-sleep-left-hint;
+        compact-mode: AppState.home-compact[17];
+        large-mode: AppState.home-large[17];
+    }
+    if root.card-id == 18 : TileCard {
+        label: "Дневной сон";
+        value: AppState.home-nap-summary;
+        hint: AppState.home-nap-hint;
+        compact-mode: AppState.home-compact[18];
+        large-mode: AppState.home-large[18];
+    }
+    if root.card-id == 19 : SleepChartCard {
+        compact-mode: AppState.home-compact[19];
+    }
+    if root.card-id == 20 : TimeCard {
+        compact-mode: AppState.home-compact[20];
+    }
+    if root.card-id == 21 : JournalCard {
+        compact-mode: AppState.home-compact[21];
+    }
+}
+
+export component TodayPage inherits Rectangle {
+    background: Theme.paper;
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        vertical-scrollbar-policy: always-on;
+
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.page-pad;
+            padding-right: Theme.page-pad;
+            padding-top: 14px;
+            padding-bottom: 28px;
+            spacing: Theme.gap;
+
+            // --- local notification banner (a warm ember slip) --------------
+            if AppState.notification-title != "" : Rectangle {
+                border-radius: Theme.radius;
+                background: Theme.signal-soft;
+                border-width: 1px;
+                border-color: Theme.signal;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 2.5px;
+                            background: Theme.signal;
+                        }
+                        Text {
+                            text: AppState.notification-title;
+                            color: Theme.ink;
+                            font-size: Theme.text-body;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        IconButton {
+                            compact: true;
+                            icon: 8;
+                            clicked => { Actions.dismiss-notification(); }
+                        }
+                    }
+                    Text {
+                        text: AppState.notification-body;
+                        color: Theme.ink;
+                        font-size: 12.5px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    if AppState.notification-can-act : FlexboxLayout {
+                        spacing: 6px;
+                        ActionButton {
+                            label: "Выполнить";
+                            kind: 0;
+                            compact: true;
+                            clicked => { Actions.complete-notification(); }
+                        }
+                        ActionButton {
+                            label: "Пропустить";
+                            kind: 1;
+                            compact: true;
+                            clicked => { Actions.skip-notification(); }
+                        }
+                        ActionButton {
+                            label: I18n.k319;
+                            kind: 1;
+                            compact: true;
+                            clicked => { Actions.snooze-notification(); }
+                        }
+                        ActionButton {
+                            label: I18n.k320;
+                            kind: 1;
+                            compact: true;
+                            clicked => { Actions.dismiss-notification(); }
+                        }
+                    }
+                    if !AppState.notification-can-act : HorizontalLayout {
+                        spacing: 8px;
+                        ActionButton {
+                            label: I18n.k319;
+                            kind: 1;
+                            compact: true;
+                            clicked => { Actions.snooze-notification(); }
+                        }
+                        ActionButton {
+                            label: I18n.k320;
+                            kind: 1;
+                            compact: true;
+                            clicked => { Actions.dismiss-notification(); }
+                        }
+                    }
+                }
+            }
+
+            // --- nothing selected: helpful empty state instead of blank space
+            if AppState.home-empty : Card {
+                spacing: 10px;
+                EmptyState {
+                    title: "Главный экран пуст";
+                    body: AppState.home-preview-open
+                        ? "Вернитесь к настройкам кнопкой «Готово» и включите нужные карточки."
+                        : "Включите нужные карточки в настройках главного экрана — например, только привычки и сон.";
+                }
+                if !AppState.home-preview-open : WideButton {
+                    horizontal-stretch: 1;
+                    label: "Настроить главный экран";
+                    clicked => { Actions.open-home-settings(); }
+                }
+            }
+
+            // --- only the visible cards, in the user's order -----------------
+            for card in AppState.home-visible : HomeCardSlot {
+                card-id: card;
+            }
+
+            // --- quiet entry to the layout editor (hidden in the preview) -----
+            if !AppState.home-empty && !AppState.home-preview-open : HorizontalLayout {
+                alignment: center;
+                ActionButton {
+                    label: "Настроить главный экран";
+                    kind: 1;
+                    compact: true;
+                    clicked => { Actions.open-home-settings(); }
+                }
+            }
+        }
+    }
+}

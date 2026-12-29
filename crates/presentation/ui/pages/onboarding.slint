@@ -1,0 +1,215 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { I18n } from "../i18n.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { Chip, SectionTitle, WideButton } from "../components.slint";
+
+// First launch is a "cover page": a deep midnight-ink field with the ember
+// monogram tile, the welcome set large, and the steps on one bright sheet.
+export component OnboardingPage inherits Rectangle {
+    background: Theme.masthead;
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        vertical-scrollbar-policy: always-on;
+
+        VerticalLayout {
+            alignment: start;
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: 28px;
+            padding-bottom: 28px;
+            spacing: 22px;
+
+            HorizontalLayout {
+                alignment: center;
+                // App mark: the stone arch, stair and flame tile (the launcher
+                // icon), with a soft lift on the midnight cover.
+                Rectangle {
+                    width: 76px;
+                    height: 76px;
+                    border-radius: 15px;
+                    background: transparent;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-offset-y: 8px;
+                    drop-shadow-color: rgba(0, 0, 0, 0.35);
+                    Image {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        source: @image-url("../../../../assets/habits-icon-256.png");
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: I18n.k160;
+                    color: Theme.masthead-ink;
+                    font-size: 29px * Theme.font-scale;
+                    font-weight: 800;
+                    letter-spacing: -0.8px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    preferred-width: 0px;
+                }
+                Text {
+                    text: I18n.k161;
+                    color: Theme.masthead-muted;
+                    font-size: 14px * Theme.font-scale;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    preferred-width: 0px;
+                }
+            }
+
+            // Step meter: the current step is a long ember bar.
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                for step in 3 : Rectangle {
+                    width: AppState.onboarding-step == step ? 28px : 10px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: AppState.onboarding-step == step ? Theme.signal-bright : Theme.masthead-line;
+                    animate width { duration: Theme.animations ? 180ms : 0ms; easing: ease-out; }
+                }
+            }
+
+            if AppState.onboarding-step == 0 : Rectangle {
+                background: Theme.surface;
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: Theme.line;
+                drop-shadow-blur: 28px;
+                drop-shadow-offset-y: 10px;
+                drop-shadow-color: rgba(0, 0, 0, 0.28);
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 14px;
+                    SectionTitle {
+                        text: I18n.k162;
+                        hint: I18n.k163;
+                    }
+                    Text {
+                        text: I18n.k164;
+                        color: Theme.ink;
+                        font-size: 13.5px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    // Privacy promise shown before any personal data exists:
+                    // local-only storage, no account, no network permissions.
+                    Rectangle {
+                        border-radius: Theme.radius-sm;
+                        background: Theme.surface-alt;
+                        height: privacy-text.preferred-height + 16px;
+                        privacy-text := Text {
+                            x: 10px;
+                            y: 8px;
+                            width: parent.width - 20px;
+                            text: "Всё хранится только на этом устройстве: без интернета, аккаунта и рекламы. Данные можно выгрузить или зашифровать в любой момент.";
+                            color: Theme.muted;
+                            font-size: 12px * Theme.font-scale;
+                            wrap: word-wrap;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        WideButton {
+                            horizontal-stretch: 1;
+                            label: I18n.k165;
+                            clicked => { Actions.onboarding-next(); }
+                        }
+                        WideButton {
+                            horizontal-stretch: 1;
+                            label: I18n.k166;
+                            kind: 1;
+                            clicked => { Actions.onboarding-skip(); }
+                        }
+                    }
+                }
+            }
+
+            if AppState.onboarding-step == 1 : Rectangle {
+                background: Theme.surface;
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: Theme.line;
+                drop-shadow-blur: 28px;
+                drop-shadow-offset-y: 10px;
+                drop-shadow-color: rgba(0, 0, 0, 0.28);
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 14px;
+                    SectionTitle {
+                        text: I18n.k167;
+                        hint: I18n.k168;
+                    }
+                    // Multi-select template chips wrap onto several lines.
+                    FlexboxLayout {
+                        spacing: 8px;
+                        for tpl[i] in AppState.onboarding-templates : Chip {
+                            label: tpl.label;
+                            selected: tpl.selected;
+                            clicked => { Actions.toggle-onboarding-template(i); }
+                        }
+                    }
+                    if AppState.onboarding-templates.length == 0 : Text {
+                        text: I18n.k169;
+                        color: Theme.muted;
+                        font-size: Theme.text-sm;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    // Stacked full-width actions: the primary button keeps its
+                    // complete label in Russian, Armenian and English.
+                    VerticalLayout {
+                        spacing: 8px;
+                        WideButton {
+                            horizontal-stretch: 1;
+                            label: I18n.k170;
+                            clicked => { Actions.onboarding-next(); }
+                        }
+                        WideButton {
+                            horizontal-stretch: 1;
+                            label: I18n.k166;
+                            kind: 1;
+                            clicked => { Actions.onboarding-skip(); }
+                        }
+                    }
+                }
+            }
+
+            if AppState.onboarding-step == 2 : Rectangle {
+                background: Theme.surface;
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: Theme.line;
+                drop-shadow-blur: 28px;
+                drop-shadow-offset-y: 10px;
+                drop-shadow-color: rgba(0, 0, 0, 0.28);
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 14px;
+                    SectionTitle {
+                        text: I18n.k171;
+                        hint: I18n.k172;
+                    }
+                    WideButton {
+                        horizontal-stretch: 1;
+                        label: I18n.k173;
+                        clicked => { Actions.onboarding-finish(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,259 @@
+import { I18n } from "../../i18n.slint";
+import { Theme } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { Actions } from "../../actions.slint";
+import { Card, Divider, FieldLabel, TextField, WideButton } from "../../components.slint";
+import { BackupItem, CardHeading, CardHint, SectionReset, SectionTop, ToggleRow } from "common.slint";
+
+export component DataSection inherits VerticalLayout {
+    spacing: 12px;
+
+    SectionTop {
+        title: I18n.k237;
+        hint: I18n.k238;
+        pinned: AppState.settings-pin-data;
+        toggle-pin => { Actions.toggle-settings-pin("data"); }
+    }
+
+    // ---- health -----------------------------------------------------------
+    Card {
+        spacing: 8px;
+
+        Rectangle {
+            border-radius: 12px;
+            background: Theme.good-soft;
+            height: 40px;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.green;
+                }
+                Text {
+                    text: AppState.db-health;
+                    color: Theme.good;
+                    font-size: Theme.text-sm;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+
+        if AppState.db-stats != "" : Text {
+            text: AppState.db-stats;
+            color: Theme.muted;
+            font-size: Theme.text-xs;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k239;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.check-database(); }
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k240;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.optimize-database(); }
+            }
+        }
+    }
+
+    // ---- backups ----------------------------------------------------------
+    Card {
+        spacing: 8px;
+
+        CardHeading { text: "Резервные копии"; }
+        ToggleRow {
+            title: I18n.k231;
+            hint: I18n.k232;
+            checked: AppState.settings-auto-backup;
+            toggled => { Actions.toggle-auto-backup(); }
+        }
+        ToggleRow {
+            title: "Автоматический обзор недели";
+            hint: "Раз в неделю сохранять Markdown-отчёт за прошлую неделю в папку reports рядом с экспортом.";
+            checked: AppState.settings-auto-weekly-report;
+            toggled => { Actions.toggle-auto-weekly-report(); }
+        }
+
+        FieldLabel { text: I18n.k257; }
+        TextField { text <=> AppState.settings-auto-backup-keep; placeholder: "7"; input-kind: 1; }
+
+        FieldLabel { text: I18n.k241; }
+        TextField {
+            text <=> AppState.settings-backup-dir;
+            placeholder: I18n.k242;
+        }
+        WideButton {
+            horizontal-stretch: 1;
+            label: I18n.k235;
+            kind: 1;
+            compact: true;
+            clicked => { Actions.save-settings(); }
+        }
+
+        WideButton {
+            horizontal-stretch: 1;
+            label: I18n.k243;
+            clicked => { Actions.create-backup(); }
+        }
+        if AppState.backup-status != "" : Text {
+            text: AppState.backup-status;
+            color: Theme.muted;
+            font-size: Theme.text-xs;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+
+        Divider {}
+
+        CardHeading { text: I18n.k244; }
+        if AppState.backups.length == 0 : CardHint { text: I18n.k245; }
+        for backup in AppState.backups : BackupItem {
+            id: backup.id;
+            created: backup.created;
+            size: backup.size;
+        }
+    }
+
+    // ---- encrypted portable backup ----------------------------------------
+    Card {
+        spacing: 8px;
+
+        CardHeading { text: "Зашифрованная резервная копия (.hbk)"; }
+        CardHint {
+            text: "Копия шифруется парольной фразой (Argon2id + XChaCha20-Poly1305) и сохраняется в папку encrypted рядом с экспортом — её можно перенести на другое устройство. Пароль нигде не хранится: без него копию не открыть. Восстанавливается самый новый файл .hbk из папки encrypted.";
+        }
+        TextField {
+            text <=> AppState.encrypted-passphrase;
+            placeholder: "Парольная фраза (не короче 8 символов)";
+            input-kind: 4;
+            a11y: "Парольная фраза для зашифрованной копии";
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            WideButton {
+                horizontal-stretch: 1;
+                label: "Зашифровать копию";
+                kind: 0;
+                compact: true;
+                clicked => { Actions.create-encrypted-backup(); }
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: "Восстановить из .hbk";
+                kind: 1;
+                compact: true;
+                clicked => { Actions.restore-encrypted-backup(); }
+            }
+        }
+        if AppState.encrypted-status != "" : Text {
+            text: AppState.encrypted-status;
+            color: Theme.muted;
+            font-size: 11px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+    }
+
+    // ---- export -----------------------------------------------------------
+    Card {
+        spacing: 8px;
+
+        CardHeading { text: "Экспорт данных"; }
+        WideButton {
+            horizontal-stretch: 1;
+            label: I18n.k277;
+            kind: 1;
+            compact: true;
+            clicked => { Actions.export-all-data(); }
+        }
+        CardHint { text: I18n.k278; }
+        WideButton {
+            horizontal-stretch: 1;
+            label: I18n.k279;
+            kind: 1;
+            compact: true;
+            clicked => { Actions.export-csv-bundle(); }
+        }
+        WideButton {
+            horizontal-stretch: 1;
+            label: I18n.k280;
+            kind: 1;
+            compact: true;
+            clicked => { Actions.export-ics(); }
+        }
+    }
+
+    // ---- import & diagnostics ---------------------------------------------
+    Card {
+        spacing: 8px;
+
+        CardHeading { text: "Импорт с проверкой данных"; }
+        CardHint {
+            text: "Положите habits-import.json (полный экспорт) или habits.csv (отметки привычек) в папку import рядом с экспортом и нажмите «Импортировать». Файл сначала проверяется целиком; при ошибке база не меняется.";
+        }
+        WideButton {
+            horizontal-stretch: 1;
+            label: "Импортировать данные";
+            kind: 1;
+            compact: true;
+            clicked => { Actions.import-data(); }
+        }
+        if AppState.settings-import-status != "" : Text {
+            text: AppState.settings-import-status;
+            color: Theme.muted;
+            font-size: 11px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        WideButton {
+            horizontal-stretch: 1;
+            label: "Экспорт диагностического отчёта (без личных записей)";
+            kind: 1;
+            compact: true;
+            clicked => { Actions.export-diagnostics(); }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k281;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.open-data-folder(); }
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: I18n.k282;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.open-backups-folder(); }
+            }
+        }
+        Text {
+            text: AppState.settings-data-path;
+            color: Theme.faint;
+            font-size: 10px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+    }
+
+    SectionReset { reset => { Actions.reset-settings-section("data"); } }
+}

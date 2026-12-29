@@ -1,0 +1,190 @@
+import { Theme } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { Actions } from "../../actions.slint";
+import { ActionButton, Card, Chip, FieldLabel, TextField, Toggle } from "../../components.slint";
+import { CardHeading, CardHint, SectionReset, SectionTop, SegChips, ToggleRow } from "common.slint";
+
+export component NotificationsSection inherits VerticalLayout {
+    property <[string]> day-names: ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+    spacing: 12px;
+
+    SectionTop {
+        title: "Уведомления";
+        hint: "Каждое напоминание можно включить отдельно и настроить для него время, дни недели и частоту. Напоминания показываются внутри приложения, пока оно открыто.";
+        pinned: AppState.settings-pin-notifications;
+        toggle-pin => { Actions.toggle-settings-pin("notifications"); }
+    }
+
+    Card {
+        spacing: 4px;
+        ToggleRow {
+            title: "Уведомления включены";
+            hint: "Общий выключатель для всех напоминаний. Выключение не сбрасывает ваши настройки категорий.";
+            checked: AppState.settings-notifications;
+            toggled => { Actions.toggle-notifications(); }
+        }
+    }
+
+    Card {
+        spacing: 8px;
+
+        CardHeading { text: "Категории напоминаний"; }
+        CardHint {
+            text: "Нажмите «Настроить», чтобы изменить время, дни недели и частоту. Уведомления по выключенным разделам не приходят.";
+        }
+
+        for row in AppState.notification-rules : VerticalLayout {
+            spacing: 6px;
+
+            Rectangle {
+                height: max(64px, rule-head.preferred-height + 12px);
+                border-radius: Theme.radius-md;
+                background: AppState.notification-editing == row.index ? Theme.accent-soft : Theme.surface-alt;
+                border-width: 1px;
+                border-color: AppState.notification-editing == row.index ? Theme.accent : transparent;
+
+                rule-head := VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 3px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: row.label;
+                            color: row.available ? Theme.ink : Theme.faint;
+                            font-size: 14px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                            preferred-width: 0px;
+                        }
+                        Toggle {
+                            checked: row.enabled;
+                            enabled: row.available && AppState.settings-notifications;
+                            toggled => { Actions.toggle-notification-rule(row.index); }
+                        }
+                    }
+                    Text {
+                        text: row.hint;
+                        color: Theme.muted;
+                        font-size: 12px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: (row.has-time
+                                ? (row.time == "" ? "Время не задано" : "Время: " + row.time)
+                                : "По событию")
+                                + (row.enabled ? " · вкл" : " · выкл");
+                            color: row.enabled && row.available ? Theme.accent-strong : Theme.faint;
+                            font-size: 11.5px * Theme.font-scale;
+                            font-weight: 600;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        ActionButton {
+                            label: AppState.notification-editing == row.index ? "Свернуть" : "Настроить";
+                            kind: 1;
+                            compact: true;
+                            a11y: "Настроить правило «" + row.label + "»";
+                            clicked => { Actions.select-notification-rule(row.index); }
+                        }
+                    }
+                }
+            }
+
+            if AppState.notification-editing == row.index : Rectangle {
+                border-radius: Theme.radius-md;
+                background: Theme.surface-alt;
+                height: editor.preferred-height + 20px;
+
+                editor := VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+
+                    Text {
+                        text: AppState.notif-selected-hint;
+                        color: Theme.muted;
+                        font-size: 12px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    if !AppState.notif-selected-available : Text {
+                        text: "Категория недоступна: включите соответствующий раздел в функциях или учёт сна.";
+                        color: Theme.warning;
+                        font-size: 12px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    if AppState.notif-selected-available : VerticalLayout {
+                        spacing: 8px;
+                        if AppState.notif-has-time : VerticalLayout {
+                            spacing: 4px;
+                            FieldLabel { text: "Время (ЧЧ:ММ, 24 часа)"; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: center;
+                                TextField {
+                                    text <=> AppState.notif-time;
+                                    placeholder: "20:00";
+                                    horizontal-stretch: 1;
+                                    a11y: "Время уведомления в формате ЧЧ:ММ";
+                                    accepted => { Actions.apply-notification-time(); }
+                                }
+                                ActionButton {
+                                    label: "Сохранить";
+                                    kind: 0;
+                                    compact: true;
+                                    clicked => { Actions.apply-notification-time(); }
+                                }
+                            }
+                            CardHint { text: "Оставьте поле пустым, чтобы у категории не было общего времени (тогда используются только индивидуальные напоминания привычек)."; }
+                        }
+                        FieldLabel { text: "Дни недели"; }
+                        FlexboxLayout {
+                            spacing: 6px;
+                            for day in 7 : Chip {
+                                label: root.day-names[day];
+                                selected: AppState.notif-days[day];
+                                clicked => { Actions.toggle-notification-day(day); }
+                            }
+                        }
+                        FieldLabel { text: "Частота"; }
+                        SegChips {
+                            options: ["Каждый выбранный день", "Раз в неделю", "Раз в 2 недели"];
+                            current: AppState.notif-frequency;
+                            picked(index) => { Actions.set-notification-frequency(index); }
+                        }
+                        CardHint {
+                            text: AppState.notif-frequency == 1
+                                ? "Срабатывает раз в неделю в первый выбранный день недели."
+                                : (AppState.notif-frequency == 2
+                                    ? "Срабатывает раз в две недели (чётные недели) в первый выбранный день."
+                                    : "Срабатывает в каждый выбранный день недели.");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Card {
+        spacing: 6px;
+        CardHeading { text: "Как это работает"; }
+        CardHint {
+            text: "Приложение полностью офлайн и не запрашивает системных разрешений, поэтому напоминания показываются баннером внутри приложения, пока оно открыто. Повторяющиеся напоминания не дублируются, а «Позже» откладывает текущее на 30 минут.";
+        }
+    }
+
+    SectionReset { reset => { Actions.reset-settings-section("notifications"); } }
+}

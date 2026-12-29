@@ -1,0 +1,38 @@
+import { I18n } from "../../i18n.slint";
+import { AppState } from "../../state.slint";
+import { Actions } from "../../actions.slint";
+import { Card } from "../../components.slint";
+import { CardHint, SectionReset, SectionTop, ToggleRow } from "common.slint";
+
+export component FeaturesSection inherits VerticalLayout {
+    spacing: 12px;
+
+    SectionTop {
+        title: I18n.k263;
+        hint: I18n.k264;
+        pinned: AppState.settings-pin-features;
+        toggle-pin => { Actions.toggle-settings-pin("features"); }
+    }
+
+    Card {
+        spacing: 2px;
+
+        CardHint {
+            text: "Отключение скрывает раздел или карточку из интерфейса, напоминаний и аналитики. Записи при этом не удаляются — функцию можно включить снова.";
+        }
+        for item in AppState.feature-toggles-left : ToggleRow {
+            title: item.label;
+            hint: item.hint;
+            checked: item.enabled;
+            toggled => { Actions.toggle-feature(item.id); }
+        }
+        for item in AppState.feature-toggles-right : ToggleRow {
+            title: item.label;
+            hint: item.hint;
+            checked: item.enabled;
+            toggled => { Actions.toggle-feature(item.id); }
+        }
+    }
+
+    SectionReset { reset => { Actions.reset-settings-section("features"); } }
+}

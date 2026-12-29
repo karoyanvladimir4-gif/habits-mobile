@@ -1,0 +1,50 @@
+import { I18n } from "../../i18n.slint";
+import { Theme } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { Actions } from "../../actions.slint";
+import { Card, Divider, FieldLabel, TextField, WideButton } from "../../components.slint";
+import { CardHint, SectionReset, SectionTop } from "common.slint";
+
+export component GoalsSection inherits VerticalLayout {
+    spacing: 12px;
+
+    SectionTop {
+        title: I18n.k249;
+        hint: I18n.k250;
+        pinned: AppState.settings-pin-goals;
+        toggle-pin => { Actions.toggle-settings-pin("goals"); }
+    }
+
+    Card {
+        spacing: 8px;
+
+        FieldLabel { text: I18n.k251; }
+        TextField { text <=> AppState.settings-useful-goal; placeholder: "60"; input-kind: 1; }
+        FieldLabel { text: I18n.k252; }
+        TextField { text <=> AppState.settings-sleep-goal; placeholder: "8"; input-kind: 2; }
+        FieldLabel { text: I18n.k253; }
+        TextField { text <=> AppState.settings-weekly-goal; placeholder: "300"; input-kind: 1; }
+        FieldLabel { text: I18n.k254; }
+        TextField { text <=> AppState.settings-wasted-limit; placeholder: I18n.k255; input-kind: 1; }
+        CardHint { text: "Ноль отключает соответствующую цель или лимит. Цель сна также доступна в разделе «Сон»."; }
+
+        if AppState.settings-advanced : VerticalLayout {
+            spacing: 8px;
+            Divider {}
+            FieldLabel { text: I18n.k256; }
+            TextField { text <=> AppState.settings-productivity-goal; placeholder: "70"; input-kind: 1; }
+            FieldLabel { text: I18n.k261; }
+            TextField { text <=> AppState.settings-pomodoro-minutes; placeholder: "25"; input-kind: 1; }
+            FieldLabel { text: I18n.k262; }
+            TextField { text <=> AppState.settings-pomodoro-break; placeholder: "5"; input-kind: 1; }
+        }
+
+        WideButton {
+            horizontal-stretch: 1;
+            label: I18n.k235;
+            clicked => { Actions.save-settings(); }
+        }
+    }
+
+    SectionReset { reset => { Actions.reset-settings-section("goals"); } }
+}

@@ -1,0 +1,766 @@
+// Shared building blocks of the "Очаг" (Hearth) interface.
+//
+// One authored icon set (24-unit grid, 2 px round strokes), physical 44–48 dp
+// touch targets, warm limestone sheets with a soft directional shadow, and a
+// strict token vocabulary from theme.slint: charcoal ink, one ember accent,
+// green for done, flame signal for streaks and quick capture. No blur cards,
+// no random hex values, no emoji. Interactive components expose accessible
+// roles and labels for screen readers (TalkBack).
+
+import { Theme } from "theme.slint";
+
+// Authored vector icon set. Every icon shares one 24-unit viewBox, 2 px stroke
+// and round joins/caps, so navigation, actions and status marks read as one
+// family. `filled` fills closed shapes (star) when active.
+export component Icon inherits Rectangle {
+    in property <int> icon: 0;
+    in property <color> tint: Theme.ink;
+    in property <bool> filled: false;
+    in property <length> icon-size: 22px;
+
+    width: root.icon-size;
+    height: root.icon-size;
+    background: transparent;
+
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.tint;
+        // Icon style from Appearance: 0 line (2 px), 1 bold (1.45x), 2 filled (1.15x + fill).
+        stroke-width: (root.icon == 4 || root.icon == 20 ? 3px : (root.icon == 9 ? 2.6px : 2px)) * (Theme.icon-style == 1 ? 1.45 : (Theme.icon-style == 2 ? 1.15 : 1.0));
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: (root.filled && root.icon == 10) || (Theme.icon-style == 2 && (root.icon == 10 || root.icon == 11 || root.icon == 16 || root.icon == 17)) ? root.tint : transparent;
+        commands: root.icon == 0 ? "M7.5 12 A4.5 4.5 0 1 1 16.5 12 A4.5 4.5 0 1 1 7.5 12 Z M12 3 V5 M12 19 V21 M3 12 H5 M19 12 H21 M5.6 5.6 L7 7 M17 17 L18.4 18.4 M18.4 5.6 L17 7 M7 17 L5.6 18.4"
+            : root.icon == 1 ? "M3 6.5 L5 8.5 L8 5 M11 7 H21 M3 12.5 L5 14.5 L8 11 M11 13 H21 M3 18.5 L5 20.5 L8 17 M11 19 H21"
+            : root.icon == 2 ? "M4 6.5 H20 V20 H4 Z M4 10.5 H20 M8 3.5 V7.5 M16 3.5 V7.5 M8 14.5 H8.01 M12 14.5 H12.01 M16 14.5 H16.01 M8 17.5 H8.01 M12 17.5 H12.01"
+            : root.icon == 3 ? "M6 3.5 H18 V20.5 H6 Z M9.5 8.5 H14.5 M9.5 12 H14.5 M9.5 15.5 H12.5"
+            : root.icon == 4 ? "M5 12 H5.01 M12 12 H12.01 M19 12 H19.01"
+            : root.icon == 5 ? "M12 5 V19 M5 12 H19"
+            : root.icon == 6 ? "M14 5.5 L7.5 12 L14 18.5"
+            : root.icon == 7 ? "M10 5.5 L16.5 12 L10 18.5"
+            : root.icon == 8 ? "M6 6 L18 18 M18 6 L6 18"
+            : root.icon == 9 ? "M5 12.5 L10 17.5 L19 6.5"
+            : root.icon == 10 ? "M12 3.2 L14.7 8.9 L20.9 9.7 L16.4 14 L17.5 20.2 L12 17.2 L6.5 20.2 L7.6 14 L3.1 9.7 L9.3 8.9 Z"
+            : root.icon == 11 ? "M12 3.2 C12.2 6.4 7.2 8.4 7.2 13.4 A4.8 4.8 0 0 0 16.8 13.4 C16.8 11.2 15.4 9.8 14.8 8 C13.8 9 13.2 9.6 12.8 8.2 C12.4 6.4 12.8 4.6 12 3.2 Z"
+            : root.icon == 12 ? "M4 20 H20 M7 20 V13.5 M12 20 V6.5 M17 20 V10.5"
+            : root.icon == 13 ? "M4 5.5 H9.5 C10.9 5.5 12 6.6 12 8 V19.5 C12 18.1 10.9 17 9.5 17 H4 Z M20 5.5 H14.5 C13.1 5.5 12 6.6 12 8 V19.5 C12 18.1 13.1 17 14.5 17 H20 Z"
+            : root.icon == 14 ? "M4 7 H20 M4 17 H20 M11.4 7 A2.6 2.6 0 1 1 16.6 7 A2.6 2.6 0 1 1 11.4 7 Z M5.4 17 A2.6 2.6 0 1 1 10.6 17 A2.6 2.6 0 1 1 5.4 17 Z"
+            : root.icon == 15 ? "M4 10.5 A6.5 6.5 0 1 1 17 10.5 A6.5 6.5 0 1 1 4 10.5 Z M15.4 15.4 L20 20"
+            : root.icon == 16 ? "M19.5 14.6 A8 8 0 1 1 9.4 4.5 A6.4 6.4 0 0 0 19.5 14.6 Z"
+            : root.icon == 17 ? "M4 12 A8 8 0 1 1 20 12 A8 8 0 1 1 4 12 Z M12 7.5 V12 L15.2 14"
+            : root.icon == 18 ? "M4.5 19.5 L8.6 18.6 L19 8.2 L15.8 5 L5.4 15.4 Z M13.6 7.2 L16.8 10.4"
+            : root.icon == 19 ? "M5 7 H19 M9.5 7 V4.5 H14.5 V7 M7 7 L8 20 H16 L17 7 M10.5 10.5 V16.5 M13.5 10.5 V16.5"
+            : "M12 6 H12.01 M12 12 H12.01 M12 18 H12.01";
+    }
+}
+
+// A stone sheet: soft 18 px radius, hairline border and one soft directional
+// shadow (no zero-offset halos, no nested cards).
+export component Card inherits Rectangle {
+    in property <length> spacing: 12px;
+    in property <length> content-padding: 16px;
+
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.line;
+    drop-shadow-blur: 22px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.shadow;
+
+    VerticalLayout {
+        padding: Theme.energy-saving ? root.content-padding - 4px : root.content-padding;
+        spacing: root.spacing;
+        @children
+    }
+}
+
+export component SectionTitle inherits VerticalLayout {
+    in property <string> text;
+    in property <string> hint: "";
+    spacing: 3px;
+
+    Text {
+        text: root.text;
+        color: Theme.ink;
+        font-size: Theme.text-lg;
+        font-family: Theme.display-font;
+        font-weight: 700;
+        letter-spacing: -0.2px;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+    if root.hint != "" : Text {
+        text: root.hint;
+        color: Theme.muted;
+        font-size: 12.5px * Theme.font-scale;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+}
+
+// Single-line input, 48 px tall. A quiet filled field that turns white with an
+// ultramarine hairline while focused. Long values scroll horizontally with the
+// caret, so typing never disappears "past" the right edge of the field.
+export component TextField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    in property <bool> enabled: true;
+    /// Fields placed directly on the paper background use a white surface.
+    in property <bool> on-paper: false;
+    /// Soft-keyboard hint: 0 = text, 1 = integer, 2 = decimal, 3 = search,
+    /// 4 = password (masked, not copied to the clipboard).
+    in property <int> input-kind: 0;
+    /// Screen-reader label; falls back to the placeholder when empty.
+    in property <string> a11y: "";
+    callback edited();
+    callback accepted();
+
+    height: Theme.touch;
+    clip: true;
+    border-radius: Theme.radius-md;
+    background: input.has-focus ? Theme.surface : (root.on-paper ? Theme.surface : Theme.field);
+    border-width: 1.5px;
+    border-color: input.has-focus ? Theme.accent : (root.on-paper ? Theme.line : Theme.field);
+    animate background, border-color { duration: Theme.animations ? 140ms : 0ms; }
+
+    input := TextInput {
+        x: 14px;
+        y: 0;
+        width: parent.width - 28px;
+        height: parent.height;
+        text <=> root.text;
+        enabled: root.enabled;
+        single-line: true;
+        input-type: root.input-kind == 1
+            ? InputType.number
+            : (root.input-kind == 2
+                ? InputType.decimal
+                : (root.input-kind == 3 ? InputType.search : (root.input-kind == 4 ? InputType.password : InputType.text)));
+        accessible-label: root.a11y != "" ? root.a11y : root.placeholder;
+        color: Theme.ink;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.ink;
+        font-size: Theme.text-body;
+        font-weight: 500;
+        vertical-alignment: center;
+        edited => { root.edited(); }
+        accepted => { root.accepted(); }
+
+        cursor-position-changed(position) => {
+            if (position.x + self.x < 14px) {
+                self.x = 14px - position.x;
+            } else if (position.x + self.x > root.width - 36px) {
+                self.x = min(14px, root.width - 36px - position.x);
+            }
+        }
+    }
+
+    if root.text == "" : Text {
+        x: 15px;
+        y: 0;
+        width: parent.width - 30px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.placeholder;
+        color: Theme.faint;
+        font-size: Theme.text-body;
+        overflow: elide;
+    }
+}
+
+// Input for one-line names that must accept the keyboard's Enter reliably.
+// Soft keyboards (Gboard) commit Enter during word composition as a "\n"
+// text commit; a single-line input would silently turn it into a trailing
+// space. This field keeps the input multi-line-capable and no-wrap, and the
+// Rust side (`quick-add-name-edited`) treats any committed line break as
+// "submit". It looks and scrolls exactly like TextField.
+export component DraftField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    callback edited();
+
+    height: Theme.touch;
+    clip: true;
+    border-radius: Theme.radius-md;
+    background: input.has-focus ? Theme.surface : Theme.field;
+    border-width: 1.5px;
+    border-color: input.has-focus ? Theme.accent : Theme.field;
+    animate background, border-color { duration: Theme.animations ? 140ms : 0ms; }
+
+    input := TextInput {
+        x: 14px;
+        y: 0;
+        width: parent.width - 28px;
+        height: parent.height;
+        text <=> root.text;
+        single-line: false;
+        wrap: no-wrap;
+        input-type: InputType.text;
+        color: Theme.ink;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.ink;
+        font-size: Theme.text-body;
+        font-weight: 500;
+        vertical-alignment: center;
+        edited => { root.edited(); }
+
+        cursor-position-changed(position) => {
+            if (position.x + self.x < 14px) {
+                self.x = 14px - position.x;
+            } else if (position.x + self.x > root.width - 36px) {
+                self.x = min(14px, root.width - 36px - position.x);
+            }
+        }
+    }
+
+    if root.text == "" : Text {
+        x: 15px;
+        y: 0;
+        width: parent.width - 30px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.placeholder;
+        color: Theme.faint;
+        font-size: Theme.text-body;
+        overflow: elide;
+    }
+}
+
+// Multi-line input with cursor-follow scrolling (TextInput does not scroll by
+// itself). The editor keeps the caret in view while typing.
+export component TextArea inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    callback edited();
+
+    height: 150px;
+    clip: true;
+    border-radius: Theme.radius-md;
+    background: input.has-focus ? Theme.surface : Theme.field;
+    border-width: 1.5px;
+    border-color: input.has-focus ? Theme.accent : Theme.field;
+    animate background, border-color { duration: Theme.animations ? 140ms : 0ms; }
+
+    input := TextInput {
+        x: 14px;
+        y: 12px;
+        width: parent.width - 28px;
+        height: max(parent.height - 24px, self.preferred-height);
+        text <=> root.text;
+        single-line: false;
+        wrap: word-wrap;
+        color: Theme.ink;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.ink;
+        font-size: Theme.text-body;
+        edited => { root.edited(); }
+
+        cursor-position-changed(position) => {
+            if (position.y + self.y < 12px) {
+                self.y = 12px - position.y;
+            } else if (position.y + self.y > parent.height - 28px) {
+                self.y = parent.height - 28px - position.y;
+            }
+        }
+    }
+
+    if root.text == "" : Text {
+        x: 15px;
+        y: 12px;
+        width: parent.width - 30px;
+        text: root.placeholder;
+        color: Theme.faint;
+        font-size: Theme.text-body;
+        wrap: word-wrap;
+    }
+}
+
+export component FieldLabel inherits Text {
+    color: Theme.muted;
+    font-size: 12px * Theme.font-scale;
+    font-weight: 600;
+}
+
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
+
+// Filter chip shaped like a small index tab: quiet outlined when idle, solid
+// midnight ink when selected (inverted in the dark theme).
+export component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    height: 42px;
+    width: label-text.preferred-width + 36px;
+    border-radius: 21px;
+    border-width: 1px;
+    border-color: root.selected ? Theme.ink : Theme.line;
+    background: root.selected ? Theme.ink : (touch.pressed ? Theme.surface-alt : Theme.surface);
+    animate background, border-color { duration: Theme.animations ? 140ms : 0ms; }
+
+    label-text := Text {
+        text: root.label;
+        color: root.selected ? Theme.paper : Theme.ink;
+        font-size: Theme.text-sm;
+        font-weight: root.selected ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+        overflow: elide;
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+// Wrapping row of chips for option lists. Chips flow onto as many lines as
+// needed, so every option is visible and tappable without horizontal swiping.
+export component ChoiceWrap inherits FlexboxLayout {
+    in property <[string]> options;
+    in property <string> current;
+    callback picked(string);
+
+    spacing: 8px;
+    for option in root.options : Chip {
+        label: option;
+        selected: root.current == option;
+        clicked => { root.picked(option); }
+    }
+}
+
+// Content-sized button. kind: 0 primary (ultramarine), 1 secondary (outlined
+// paper), 2 destructive (red). `compact` is 40 px, regular is 48 px.
+export component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <int> kind: 0;
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    /// Optional screen-reader label when the visible text is an icon or glyph.
+    in property <string> a11y: "";
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.a11y != "" ? root.a11y : root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    height: root.compact ? Theme.compact : Theme.touch;
+    width: button-text.preferred-width + (root.compact ? 28px : 36px);
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: !root.enabled ? Theme.line : (root.kind == 1 ? Theme.line-strong : transparent);
+    animate background, border-color { duration: Theme.animations ? 140ms : 0ms; }
+    background: !root.enabled
+        ? Theme.surface-alt
+        : root.kind == 0
+            ? (touch.pressed ? Theme.accent-strong : Theme.accent)
+            : root.kind == 2
+                ? (touch.pressed ? Theme.danger-strong : Theme.danger)
+                : (touch.pressed ? Theme.surface-alt : Theme.surface);
+
+    button-text := Text {
+        x: 1px;
+        y: 0;
+        width: parent.width - 2px;
+        height: parent.height;
+        text: root.label;
+        font-size: root.compact ? 13px * Theme.font-scale : 14px * Theme.font-scale;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: !root.enabled
+            ? Theme.faint
+            : root.kind == 2
+                ? Theme.surface
+                : (root.kind == 0 ? Theme.on-accent : Theme.ink);
+        overflow: elide;
+    }
+
+    touch := TouchArea {
+        clicked => { if (root.enabled) { root.clicked(); } }
+        mouse-cursor: pointer;
+    }
+}
+
+// Stretching button for rows and standalone full-width actions. No fixed
+// width, so `horizontal-stretch: 1` at the usage site fills a page column or
+// shares a row equally with siblings.
+export component WideButton inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> kind: 0;
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    in property <string> a11y: "";
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.a11y != "" ? root.a11y : root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    height: root.compact ? Theme.compact : Theme.touch;
+
+    Rectangle {
+        horizontal-stretch: 1;
+        height: parent.height;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: !root.enabled ? Theme.line : (root.kind == 1 ? Theme.line-strong : transparent);
+        animate background, border-color { duration: Theme.animations ? 140ms : 0ms; }
+        background: !root.enabled
+            ? Theme.surface-alt
+            : root.kind == 0
+                ? (touch.pressed ? Theme.accent-strong : Theme.accent)
+                : root.kind == 2
+                    ? (touch.pressed ? Theme.danger-strong : Theme.danger)
+                    : (touch.pressed ? Theme.surface-alt : Theme.surface);
+
+        Text {
+            x: 8px;
+            y: 0;
+            width: parent.width - 16px;
+            height: parent.height;
+            text: root.label;
+            font-size: root.compact ? 12.5px * Theme.font-scale : 13px * Theme.font-scale;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: !root.enabled
+                ? Theme.faint
+                : root.kind == 2
+                    ? Theme.surface
+                    : (root.kind == 0 ? Theme.on-accent : Theme.ink);
+            overflow: elide;
+        }
+
+        touch := TouchArea {
+            clicked => { if (root.enabled) { root.clicked(); } }
+            mouse-cursor: pointer;
+        }
+    }
+}
+
+// Square-rounded icon-only tap target (48 px, 40 px compact).
+// kind: 0 on paper/sheets, 1 on the dark masthead, 2 destructive.
+export component IconButton inherits Rectangle {
+    in property <int> icon: 0;
+    in property <bool> active: false;
+    in property <int> kind: 0;
+    in property <bool> compact: false;
+    /// Screen-reader label (icon-only buttons have no visible text).
+    in property <string> a11y: "";
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.a11y;
+    accessible-action-default => { root.clicked(); }
+
+    width: root.compact ? Theme.compact : Theme.touch;
+    height: root.compact ? Theme.compact : Theme.touch;
+    border-radius: 14px;
+    background: touch.pressed
+        ? (root.kind == 1 ? Theme.ink-hover : (root.kind == 2 ? Theme.danger-soft : Theme.surface-alt))
+        : (root.active && root.kind != 1 ? (root.icon == 10 ? Theme.signal-soft : Theme.accent-soft) : transparent);
+    animate background { duration: Theme.animations ? 140ms : 0ms; }
+
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon: root.icon;
+        icon-size: root.compact ? 20px : 22px;
+        filled: root.active && root.icon == 10;
+        tint: root.kind == 2
+            ? Theme.danger
+            : root.kind == 1
+                ? (root.icon == 10 && root.active ? Theme.signal-bright : Theme.masthead-ink)
+                : (root.active ? (root.icon == 10 ? Theme.signal : Theme.accent) : Theme.ink);
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+// The one warm element of the masthead: quick capture. Ember fill, ink text,
+// plus icon and a short label.
+export component QuickButton inherits Rectangle {
+    in property <string> label: "";
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    property <bool> down: touch.pressed;
+    height: 46px;
+    width: quick-text.preferred-width + 52px;
+    border-radius: 23px;
+    background: root.down ? Theme.signal : Theme.signal-bright;
+    animate background { duration: Theme.animations ? 120ms : 0ms; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 5px;
+        cross-axis-alignment: center;
+        Icon {
+            icon: 5;
+            icon-size: 18px;
+            tint: root.down ? Theme.on-accent : Theme.on-signal;
+        }
+        quick-text := Text {
+            text: root.label;
+            color: root.down ? Theme.on-accent : Theme.on-signal;
+            font-size: 13px * Theme.font-scale;
+            font-weight: 800;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+export component Progress inherits Rectangle {
+    in property <int> value: 0;
+    in property <color> tone: Theme.accent;
+
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.track;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width * max(0, min(100, root.value)) / 100;
+        height: parent.height;
+        border-radius: 4px;
+        background: root.tone;
+        animate width { duration: Theme.animations ? 260ms : 0ms; easing: ease-out; }
+    }
+}
+
+export component EmptyState inherits VerticalLayout {
+    in property <string> title;
+    in property <string> body;
+    spacing: 5px;
+    padding: 14px;
+
+    Text {
+        text: root.title;
+        color: Theme.ink;
+        font-size: 18px * Theme.font-scale;
+        font-family: Theme.display-font;
+        font-weight: 700;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+    Text {
+        text: root.body;
+        color: Theme.muted;
+        font-size: Theme.text-sm;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+}
+
+export component Dot inherits Rectangle {
+    in property <bool> active: true;
+    in property <color> tone: Theme.accent;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: active ? tone : Theme.track;
+}
+
+// Small index tag: used for streaks, categories, and compact markers.
+export component Tag inherits Rectangle {
+    in property <string> label;
+    in property <int> kind: 0;
+    height: 24px;
+    width: tag-text.preferred-width + 16px;
+    border-radius: 7px;
+    background: root.kind == 1 ? Theme.signal-soft : Theme.surface-alt;
+
+    tag-text := Text {
+        text: root.label;
+        color: root.kind == 1 ? Theme.signal : Theme.muted;
+        font-size: 11.5px * Theme.font-scale;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+        overflow: elide;
+    }
+}
+
+// Floating confirmation pill: midnight ink sheet with an ember/green status
+// dot, optional action and a 40 px dismiss target.
+export component ToastBar inherits Rectangle {
+    in property <string> message;
+    in property <bool> error: false;
+    in property <string> action-label: "";
+    callback dismissed();
+    callback actioned();
+
+    height: 50px;
+    border-radius: 14px;
+    background: Theme.masthead;
+    border-width: 1px;
+    border-color: Theme.masthead-line;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: rgba(5, 14, 26, 0.30);
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 4px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.error ? Theme.signal-bright : Theme.green;
+        }
+        Text {
+            vertical-alignment: center;
+            text: root.message;
+            color: Theme.masthead-ink;
+            font-size: Theme.text-sm;
+            font-weight: 500;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.action-label != "" : ActionButton {
+            label: root.action-label;
+            kind: 0;
+            compact: true;
+            clicked => { root.actioned(); }
+        }
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            background: toast-close.pressed ? Theme.ink-hover : transparent;
+
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                icon: 8;
+                icon-size: 18px;
+                tint: Theme.masthead-muted;
+            }
+            toast-close := TouchArea {
+                clicked => { root.dismissed(); }
+                mouse-cursor: pointer;
+            }
+        }
+    }
+}
+
+// Switch: 50×48 touch target with a 30 px track. Green when on, ink-facing
+// knob glides across; the off state keeps a visible 3:1 boundary in both themes.
+export component Toggle inherits Rectangle {
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    width: 50px;
+    height: 48px;
+    background: transparent;
+    opacity: root.enabled ? 1.0 : 0.4;
+
+    Rectangle {
+        x: 0;
+        y: 9px;
+        width: parent.width;
+        height: 30px;
+        border-radius: 15px;
+        background: root.checked ? Theme.green : Theme.faint;
+        animate background { duration: Theme.animations ? 160ms : 0ms; easing: ease-out; }
+    }
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        y: 12px;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: root.checked ? Theme.on-green : Theme.surface;
+        animate x { duration: Theme.animations ? 160ms : 0ms; easing: ease-out; }
+    }
+
+    TouchArea {
+        clicked => { if (root.enabled) { root.toggled(); } }
+        mouse-cursor: pointer;
+    }
+}
+
+// Five 40 px stamps for mood, energy and sleep quality.
+export component RatingPicker inherits HorizontalLayout {
+    in property <int> value: 0;
+    callback picked(int);
+    spacing: 8px;
+
+    for index in 5 : Rectangle {
+        width: 42px;
+        height: 42px;
+        border-radius: 13px;
+        background: index < root.value ? Theme.accent : (pick-touch.pressed ? Theme.accent-soft : Theme.surface);
+        border-width: 1.5px;
+        border-color: index < root.value ? Theme.accent : Theme.line-strong;
+        animate background, border-color { duration: Theme.animations ? 140ms : 0ms; }
+
+        Rectangle {
+            visible: index < root.value;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: Theme.on-accent;
+        }
+
+        pick-touch := TouchArea {
+            clicked => { root.picked(index + 1); }
+            mouse-cursor: pointer;
+        }
+    }
+}
+
+export component RatingDots inherits HorizontalLayout {
+    in property <int> value: 0;
+    in property <int> count: 5;
+    in property <color> tone: Theme.accent;
+    spacing: 5px;
+
+    for index in count : Dot {
+        active: index < root.value;
+        tone: root.tone;
+    }
+}

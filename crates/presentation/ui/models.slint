@@ -1,0 +1,282 @@
+// Data transfer objects between the Rust view-model and the views.
+
+export struct HabitRow {
+    id: string,
+    name: string,
+    schedule: string,
+    target: string,
+    streak: string,
+    done: bool,
+    skipped: bool,
+    color: color,
+    // Icon id from the authored icon set; 0 = plain colour dot.
+    icon: int,
+    can-increment: bool,
+    // 0 = none, 1 = partial, 2 = minimum, 3 = normal, 4 = stretch.
+    level: int,
+    can-decrement: bool,
+    can-minimum: bool,
+    minimum: string,
+    // Habit to give up: a one-tap lapse button is shown.
+    can-lapse: bool,
+}
+
+// One day of the seven-column "week pulse" strip in the Today masthead.
+export struct DayPulse {
+    weekday: int,
+    done: int,
+    total: int,
+    is-today: bool,
+}
+
+export struct HabitCard {
+    id: string,
+    name: string,
+    schedule: string,
+    target: string,
+    streak: string,
+    category: string,
+    archived: bool,
+    color: color,
+    icon: int,
+    pinned: bool,
+    details: string,
+    progress: string,
+    has-entries: bool,
+    // Synthetic row that heads a collapsible category group.
+    is-header: bool,
+    collapsed: bool,
+    header-count: string,
+    selected: bool,
+}
+
+// One-tap starter habit shown on the Habits screen. Built in Rust from the
+// built-in templates minus the habits the user already has; `label` already
+// carries the "+" and the target hint in the active language.
+export struct SuggestedHabit {
+    index: int,
+    label: string,
+}
+
+export struct DayCell {
+    day: int,
+    in-month: bool,
+    date: string,
+    // 0 = nothing planned/done, 1 = missed, 2 = partial, 3 = all done,
+    // 4 = a filtered habit was completed.
+    intensity: int,
+    has-journal: bool,
+    sleep-minutes: int,
+    is-today: bool,
+    is-selected: bool,
+    label: string,
+}
+
+export struct CalendarHabitRow {
+    id: string,
+    name: string,
+    selected: bool,
+}
+
+export struct DayHabitRow {
+    id: string,
+    name: string,
+    detail: string,
+    // 0 = completed, 1 = partial, 2 = missed
+    state: int,
+}
+
+export struct RecommendationRow {
+    title: string,
+    body: string,
+    severity: int,
+}
+
+export struct HabitStatRow {
+    name: string,
+    done: int,
+    expected: int,
+    rate: int,
+    streak: string,
+}
+
+export struct BackupRow {
+    id: string,
+    created: string,
+    size: string,
+}
+
+export struct JournalRow {
+    date: string,
+    label: string,
+    excerpt: string,
+    pinned: bool,
+}
+
+export struct HeatCell {
+    // 0 = no data / not due, 1 = missed, 2 = partial, 3 = completed, 4 = skipped.
+    level: int,
+}
+
+export struct WeekDayRow {
+    date: string,
+    title: string,
+    summary: string,
+    journal: string,
+    selected: bool,
+    is-today: bool,
+}
+
+export struct TemplateChip {
+    label: string,
+    selected: bool,
+}
+
+export struct FeatureToggle {
+    id: int,
+    label: string,
+    hint: string,
+    enabled: bool,
+}
+
+// One row in the Home-screen layout editor.
+export struct HomeCardRow {
+    id: int,
+    label: string,
+    hint: string,
+    visible: bool,
+    compact: bool,
+    large: bool,
+    // False when a disabled feature hides this card (the switch is locked).
+    available: bool,
+    icon: int,
+}
+
+// One row in the Analytics layout editor.
+export struct AnalyticsBlockRow {
+    id: int,
+    label: string,
+    hint: string,
+    visible: bool,
+    compact: bool,
+    available: bool,
+}
+
+// One notification category in Settings → Уведомления.
+export struct NotificationRuleRow {
+    index: int,
+    label: string,
+    hint: string,
+    enabled: bool,
+    time: string,
+    has-time: bool,
+    frequency: int,
+    available: bool,
+}
+
+// One sleep record in the sleep journal overlay.
+export struct SleepRecordRow {
+    id: string,
+    date: string,
+    kind: int,
+    kind-label: string,
+    window: string,
+    duration: string,
+    quality: int,
+    quality-label: string,
+}
+
+// A two-column label/value line used by statistic cards.
+export struct StatLineRow {
+    label: string,
+    value: string,
+    hint: string,
+}
+
+// One built-in palette card in Appearance.
+export struct PaletteRow {
+    id: int,
+    name: string,
+    paper: color,
+    surface: color,
+    ink: color,
+    accent: color,
+    selected: bool,
+}
+
+export struct JournalTagRow {
+    /// Full tag text used for filtering.
+    tag: string,
+    /// Short display label (may be truncated).
+    label: string,
+    selected: bool,
+}
+
+export struct InsightMetric {
+    label: string,
+    value: string,
+    hint: string,
+}
+
+export struct TimeRow {
+    id: string,
+    activity: string,
+    minutes: string,
+    category: int,
+}
+
+export struct ChartBar {
+    label: string,
+    // 0..100, already normalised by the controller.
+    value: int,
+    color: color,
+}
+
+// One configurable progression chart: title, numeric caption and bars.
+export struct ChartView {
+    title: string,
+    caption: string,
+    bars: [ChartBar],
+}
+
+// A row of up to two charts (right is empty when `has-right` is false).
+export struct ChartRow {
+    left: ChartView,
+    right: ChartView,
+    has-right: bool,
+}
+
+// One selectable parameter in the chart picker.
+export struct ChartOption {
+    index: int,
+    title: string,
+    selected: bool,
+}
+
+// A row of up to two picker options; `group` is set on the first row of a section.
+export struct ChartOptionRow {
+    left: ChartOption,
+    right: ChartOption,
+    has-right: bool,
+    group: string,
+    starts-group: bool,
+}
+
+export struct AchievementRow {
+    title: string,
+    hint: string,
+    unlocked: bool,
+}
+
+export struct SearchRow {
+    // 0 = habit, 1 = journal, 2 = time, 3 = sleep.
+    kind: int,
+    title: string,
+    subtitle: string,
+    meta: string,
+    date-text: string,
+    reference: string,
+    // Non-empty for results that offer a one-tap quick action (e.g. a habit
+    // can be marked for today straight from the search list).
+    quick-label: string,
+}

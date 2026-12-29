@@ -1,0 +1,556 @@
+import { HabitRow, HabitCard, SuggestedHabit, DayCell, CalendarHabitRow, DayHabitRow, RecommendationRow, HabitStatRow, BackupRow, JournalRow, JournalTagRow, InsightMetric, TimeRow, ChartBar, ChartRow, ChartOptionRow, AchievementRow, SearchRow, HeatCell, WeekDayRow, TemplateChip, FeatureToggle, DayPulse, HomeCardRow, AnalyticsBlockRow, NotificationRuleRow, SleepRecordRow, StatLineRow, PaletteRow } from "models.slint";
+
+// All UI state lives in one typed global; the Rust view-model reads and writes
+// it through the generated API. Pages stay free of pass-through bindings.
+export global AppState {
+    in-out property <int> page: 0;
+    in-out property <bool> full-screen: false;
+    in-out property <string> page-title: "Сегодня";
+    in-out property <string> page-subtitle: "Короткий обзор дня.";
+    in-out property <string> today-label: "";
+    in-out property <string> today-long-date: "";
+    // ---- masthead (Today date block + seven-day pulse strip) --------------
+    in-out property <string> header-day-label: "";
+    in-out property <string> header-month-label: "";
+    in-out property <string> header-weekday-label: "";
+    in-out property <string> header-year-label: "";
+    in-out property <string> habits-progress: "";
+    in-out property <[DayPulse]> week-pulse: [];
+    in-out property <string> toast-text: "";
+    in-out property <bool> toast-error: false;
+    in-out property <string> toast-action: "";
+    in-out property <string> quick-note: "";
+
+    // ---- today -----------------------------------------------------------
+    in-out property <[HabitRow]> today-habits: [];
+    in-out property <string> habits-summary: "";
+    in-out property <int> today-score: 0;
+    in-out property <string> today-score-label: "0";
+    in-out property <string> today-score-hint: "";
+    in-out property <int> today-habit-part: 0;
+    in-out property <int> today-time-part: 0;
+    in-out property <int> today-sleep-part: 0;
+
+    // ---- overall productivity (all-time average, 0..=100; 60 is the norm) ---
+    in-out property <string> overall-value: "—";
+    in-out property <string> overall-band: "";
+    in-out property <int> overall-percent: 0;
+    in-out property <string> overall-min-label: "0 — низко";
+    in-out property <string> overall-norm-label: "60 — норма";
+    in-out property <string> overall-max-label: "100 — отлично";
+    in-out property <string> overall-habit-value: "—";
+    in-out property <int> overall-habit-bar: 0;
+    in-out property <string> overall-time-value: "—";
+    in-out property <int> overall-time-bar: 0;
+    in-out property <string> overall-sleep-value: "—";
+    in-out property <int> overall-sleep-bar: 0;
+    in-out property <string> overall-hint: "";
+    in-out property <string> sleep-last-night: "Нет записи";
+    in-out property <int> sleep-quality: 0;
+    in-out property <string> sleep-consistency: "";
+    in-out property <bool> show-sleep-form: false;
+    in-out property <bool> sleep-has-record: false;
+    in-out property <string> sleep-bedtime: "23:00";
+    in-out property <string> sleep-wake: "07:00";
+    in-out property <int> sleep-quality-input: 3;
+    in-out property <string> sleep-goal-label: "";
+    in-out property <bool> sleep-goal-met: false;
+    in-out property <bool> nap-exists: false;
+    in-out property <string> nap-summary: "";
+    in-out property <bool> show-nap-form: false;
+    in-out property <string> nap-start: "14:00";
+    in-out property <string> nap-end: "14:30";
+    in-out property <int> nap-quality: 3;
+    in-out property <string> journal-excerpt: "Записей пока нет.";
+    in-out property <string> notification-title: "";
+    in-out property <string> notification-body: "";
+    // True when the current reminder belongs to a habit and can be completed
+    // or skipped right from the banner.
+    in-out property <bool> notification-can-act: false;
+    in-out property <[TimeRow]> time-entries: [];
+    in-out property <string> time-useful-label: "Полезно 0:00";
+    in-out property <string> time-neutral-label: "Нейтрально 0:00";
+    in-out property <string> time-wasted-label: "Бесполезно 0:00";
+    in-out property <int> time-useful-pct: 0;
+    in-out property <int> time-neutral-pct: 0;
+    in-out property <int> time-wasted-pct: 0;
+    in-out property <string> new-time-activity: "";
+    in-out property <string> new-time-minutes: "";
+    in-out property <int> new-time-category: 0;
+    in-out property <string> time-goal-label: "";
+    in-out property <int> time-goal-pct: 0;
+    in-out property <bool> time-goal-met: false;
+    in-out property <string> time-week-summary: "";
+    in-out property <bool> time-timer-running: false;
+    in-out property <string> time-timer-label: "";
+    in-out property <bool> time-edit-mode: false;
+    in-out property <[string]> time-recent: [];
+    in-out property <bool> time-timer-paused: false;
+    in-out property <bool> pomodoro-enabled: false;
+    in-out property <string> time-weekly-goal: "";
+    in-out property <string> time-limit-warning: "";
+    in-out property <string> sleep-debt-label: "";
+    in-out property <bool> hide-completed: false;
+    // ---- Today screen layout & compact mode ------------------------------
+    in-out property <bool> compact-cards: false;
+    // Order of Today blocks by id: 0 habits, 1 balance, 2 sleep, 3 time, 4 journal.
+    in-out property <[int]> today-blocks: [0, 1, 2, 3, 4];
+    in-out property <[string]> today-block-labels: [];
+    in-out property <bool> today-config-open: false;
+
+    // ---- habits ----------------------------------------------------------
+    in-out property <[HabitCard]> habits: [];
+    in-out property <[HabitCard]> archived-habits: [];
+    in-out property <int> habits-total: 0;
+    // One-tap starter habits that are not in the list yet.
+    in-out property <[SuggestedHabit]> suggested-habits: [];
+    // ---- bulk edit & habit sets -----------------------------------------
+    in-out property <bool> habits-selection-mode: false;
+    in-out property <string> habits-selected-count: "0";
+    in-out property <string> bulk-category: "";
+    in-out property <[SuggestedHabit]> habit-sets: [];
+
+    // Draft in the quick-add field on the Habits screen and the habit editor.
+    in-out property <string> habit-draft-name: "";
+    in-out property <bool> show-habit-form: false;
+    in-out property <bool> habit-form-editing: false;
+    in-out property <string> habit-form-title: "Новая привычка";
+    in-out property <string> habit-form-submit: "Создать";
+    in-out property <string> new-habit-name: "";
+    in-out property <string> new-habit-target: "1";
+    in-out property <string> new-habit-unit: "раз";
+    in-out property <string> new-habit-category: "";
+    in-out property <string> new-habit-description: "";
+    in-out property <string> new-habit-reminder: "";
+    in-out property <int> new-habit-color: 0;
+    in-out property <int> new-habit-icon: 0;
+    in-out property <int> new-habit-kind: 0;
+    in-out property <int> new-habit-schedule: 0;
+    in-out property <string> new-habit-number: "";
+    in-out property <bool> new-day-0: false;
+    in-out property <bool> new-day-1: false;
+    in-out property <bool> new-day-2: false;
+    in-out property <bool> new-day-3: false;
+    in-out property <bool> new-day-4: false;
+    in-out property <bool> new-day-5: false;
+    in-out property <bool> new-day-6: false;
+    in-out property <string> new-habit-pause: "";
+    in-out property <string> new-habit-goal: "";
+    in-out property <string> new-habit-challenge: "";
+    in-out property <string> new-habit-min: "";
+    in-out property <string> new-habit-stretch: "";
+    in-out property <string> new-habit-goal-deadline: "";
+    in-out property <string> new-habit-subtasks: "";
+    // Per-weekday target overrides (empty = use the base target). Order: Mon..Sun.
+    in-out property <string> new-habit-target-mon: "";
+    in-out property <string> new-habit-target-tue: "";
+    in-out property <string> new-habit-target-wed: "";
+    in-out property <string> new-habit-target-thu: "";
+    in-out property <string> new-habit-target-fri: "";
+    in-out property <string> new-habit-target-sat: "";
+    in-out property <string> new-habit-target-sun: "";
+    // Linked next habit label (cycles through "Нет" and other habits).
+    in-out property <string> new-habit-next-label: "Нет";
+    // A saved draft was restored into this form; shows a hint and "Сбросить".
+    in-out property <bool> habit-draft-restored: false;
+    in-out property <string> new-habit-month-days: "";
+    // 0 = none, 1 = morning, 2 = day, 3 = evening.
+    in-out property <int> new-habit-routine: 0;
+    in-out property <bool> new-habit-negative: false;
+    // Next due dates for the schedule currently selected in the form.
+    in-out property <string> new-habit-preview: "";
+    in-out property <string> habits-search: "";
+    in-out property <[string]> habit-categories: [];
+    in-out property <string> habit-category-filter: "Все";
+    in-out property <string> confirm-delete-habit: "";
+    in-out property <string> habits-empty-title: "Пока нет активных привычек";
+    in-out property <string> habits-empty-body: "Начните с одной: маленькая ежедневная привычка надёжнее большой цели.";
+    in-out property <bool> show-archive: true;
+    // ---- habit detail overlay -------------------------------------------
+    in-out property <bool> show-habit-detail: false;
+    in-out property <string> detail-title: "";
+    in-out property <string> detail-subtitle: "";
+    in-out property <string> detail-stats: "";
+    in-out property <string> detail-goal: "";
+    in-out property <string> detail-pause: "";
+    in-out property <string> detail-today-status: "";
+    in-out property <string> detail-note: "";
+    in-out property <bool> detail-has-entry: false;
+    in-out property <bool> detail-skipped: false;
+    in-out property <bool> detail-paused: false;
+    in-out property <bool> detail-done-today: false;
+    in-out property <[HeatCell]> detail-heatmap: [];
+    // Difficulty suggestion: 0 = none, 1 = raise target, 2 = lower target.
+    in-out property <string> detail-suggestion: "";
+    in-out property <int> detail-suggestion-kind: 0;
+    in-out property <string> detail-subtasks: "";
+    in-out property <string> detail-history: "";
+    // Quick-fill strip: last seven days with a one-tap correction.
+    in-out property <[string]> detail-quick-dates: [];
+    in-out property <[string]> detail-quick-labels: [];
+    in-out property <[bool]> detail-quick-done: [];
+
+    // ---- calendar --------------------------------------------------------
+    in-out property <string> calendar-title: "";
+    in-out property <[DayCell]> calendar-days: [];
+    in-out property <[CalendarHabitRow]> calendar-habits-left: [];
+    in-out property <[CalendarHabitRow]> calendar-habits-right: [];
+    in-out property <[DayHabitRow]> calendar-day-habits: [];
+    in-out property <string> selected-day-title: "";
+    in-out property <string> selected-day-summary: "";
+    in-out property <string> selected-day-journal: "";
+    in-out property <string> calendar-month-summary: "";
+    in-out property <string> calendar-week-summary: "";
+    in-out property <string> calendar-day-times: "";
+    in-out property <int> calendar-mode: 0;
+    in-out property <string> calendar-goto-date: "";
+    in-out property <[WeekDayRow]> calendar-week-days: [];
+
+    // ---- journal ---------------------------------------------------------
+    in-out property <string> journal-date-label: "";
+    in-out property <string> journal-title: "";
+    in-out property <string> journal-content: "";
+    in-out property <string> journal-tags: "";
+    in-out property <int> journal-mood: 0;
+    in-out property <string> journal-mood-label: "Без оценки";
+    in-out property <string> journal-status: "";
+    in-out property <bool> journal-has-entry: false;
+    in-out property <bool> confirm-delete-journal: false;
+    in-out property <string> journal-count: "0 слов · 0 знаков";
+    in-out property <string> journal-search: "";
+    in-out property <[JournalTagRow]> journal-tag-filters: [];
+    in-out property <string> journal-stats: "";
+    in-out property <string> journal-empty-title: "Дневник пуст";
+    in-out property <string> journal-empty-body: "Одна строка в день уже даёт материал для закономерностей.";
+    in-out property <[JournalRow]> journal-entries: [];
+    in-out property <int> journal-energy: 0;
+    in-out property <string> journal-energy-label: "Без оценки";
+    in-out property <bool> journal-pinned: false;
+    in-out property <string> journal-memory-label: "";
+    in-out property <string> journal-memory-date: "";
+    in-out property <string> journal-memory-text: "";
+
+    // ---- insights --------------------------------------------------------
+    in-out property <[InsightMetric]> insight-metrics: [];
+    in-out property <[InsightMetric]> insight-metrics-more: [];
+    in-out property <[HabitStatRow]> habit-stats: [];
+    in-out property <[RecommendationRow]> recommendations: [];
+    in-out property <int> insights-period: 30;
+    in-out property <bool> analytics-loading: false;
+    in-out property <string> insights-summary: "";
+    in-out property <[ChartBar]> insight-focus-bars: [];
+    in-out property <[ChartBar]> insight-sleep-bars: [];
+    in-out property <string> insight-chart-caption: "";
+    in-out property <string> insight-highlights: "";
+    in-out property <[AchievementRow]> achievements-first: [];
+    in-out property <[AchievementRow]> achievements-second: [];
+    in-out property <[AchievementRow]> achievements-third: [];
+    in-out property <string> achievements-summary: "";
+    in-out property <[HeatCell]> insight-heatmap: [];
+    in-out property <[ChartBar]> insight-weekday-bars: [];
+    in-out property <string> insight-compare: "";
+    in-out property <int> insight-habit-avg: 0;
+    in-out property <int> insight-time-avg: 0;
+    in-out property <int> insight-sleep-avg: 0;
+    in-out property <string> insight-components-caption: "";
+    in-out property <[string]> insight-categories: [];
+    in-out property <string> insight-category-filter: "Все";
+    // Best time of day and regularly missed habits (new analytics blocks).
+    in-out property <string> insight-best-time: "";
+    in-out property <string> insight-missed: "";
+
+    // ---- settings --------------------------------------------------------
+    in-out property <int> settings-week-start: 0;
+    in-out property <bool> settings-notifications: true;
+    in-out property <bool> settings-auto-backup: true;
+    in-out property <bool> settings-auto-weekly-report: true;
+    // ---- settings hub: search, categories, favourites, accent, motion -----
+    in-out property <string> settings-query: "";
+    in-out property <string> settings-category: "all";
+    in-out property <bool> settings-advanced: false;
+    in-out property <int> settings-accent: 0;
+    in-out property <bool> settings-animations: true;
+    in-out property <bool> settings-search-empty: false;
+    in-out property <bool> settings-favorites-visible: true;
+    in-out property <bool> settings-show-appearance: true;
+    in-out property <bool> settings-show-interface: true;
+    in-out property <bool> settings-show-reminders: true;
+    in-out property <bool> settings-show-goals: true;
+    in-out property <bool> settings-show-features: false;
+    in-out property <bool> settings-show-data: false;
+    in-out property <bool> settings-show-help: false;
+    in-out property <bool> settings-pin-appearance: false;
+    in-out property <bool> settings-pin-interface: false;
+    in-out property <bool> settings-pin-reminders: false;
+    in-out property <bool> settings-pin-goals: false;
+    in-out property <bool> settings-pin-features: false;
+    in-out property <bool> settings-pin-data: false;
+    in-out property <bool> settings-pin-help: false;
+    in-out property <string> confirm-reset-section: "";
+    in-out property <string> settings-reminder-time: "20:00";
+    in-out property <string> settings-backup-dir: "";
+    in-out property <string> settings-useful-goal: "60";
+    in-out property <string> settings-sleep-goal: "8";
+    in-out property <[BackupRow]> backups: [];
+    in-out property <string> backup-status: "";
+    in-out property <string> db-health: "";
+    in-out property <string> db-stats: "";
+    in-out property <string> confirm-restore: "";
+    in-out property <string> confirm-delete-backup: "";
+    in-out property <int> settings-theme: 0;
+    in-out property <bool> settings-autostart: false;
+    in-out property <string> settings-auto-backup-keep: "7";
+    in-out property <string> settings-sleep-reminder: "";
+    in-out property <string> settings-weekly-goal: "300";
+    in-out property <string> settings-wasted-limit: "0";
+    in-out property <string> settings-productivity-goal: "70";
+    in-out property <string> settings-data-path: "";
+    in-out property <string> settings-version: "";
+    in-out property <int> settings-font-scale: 100;
+    in-out property <int> settings-start-page: -1;
+    in-out property <int> settings-language: 0;
+    in-out property <string> settings-pomodoro-minutes: "25";
+    in-out property <string> settings-pomodoro-break: "5";
+    in-out property <string> settings-default-reminder: "";
+    in-out property <bool> confirm-reset-settings: false;
+    in-out property <length> settings-scroll-y: 0px;
+    in-out property <[FeatureToggle]> feature-toggles-left: [];
+    in-out property <[FeatureToggle]> feature-toggles-right: [];
+    in-out property <bool> feature-sleep: true;
+    in-out property <bool> feature-naps: true;
+    in-out property <bool> feature-time: true;
+    in-out property <bool> feature-journal: true;
+    in-out property <bool> feature-calendar: true;
+    in-out property <bool> feature-review: true;
+    in-out property <bool> feature-insights: true;
+    in-out property <bool> feature-search: true;
+    in-out property <bool> feature-quick: true;
+    in-out property <bool> feature-achievements: true;
+    in-out property <bool> feature-pomodoro: true;
+    in-out property <string> pomodoro-label: "Помидор 25 мин";
+    in-out property <bool> settings-compact-cards: false;
+    in-out property <string> settings-import-status: "";
+    // Passphrase-encrypted backup card (Data section of Settings).
+    in-out property <string> encrypted-passphrase: "";
+    in-out property <string> encrypted-status: "";
+    in-out property <int> encrypted-count: 0;
+
+    // ---- progression charts (configurable) --------------------------------
+    in-out property <[ChartRow]> chart-rows: [];
+    in-out property <[ChartOptionRow]> chart-option-rows: [];
+    in-out property <bool> charts-config-open: false;
+    in-out property <string> charts-title: "Графики прогресса: 20";
+    in-out property <string> charts-summary: "";
+    in-out property <int> charts-count: 20;
+    in-out property <string> charts-count-label: "20";
+
+    // ---- global search ---------------------------------------------------
+    in-out property <string> search-query: "";
+    in-out property <string> search-summary: "Введите минимум 2 символа — поиск идёт по всем данным на этом компьютере.";
+    in-out property <[SearchRow]> search-habits: [];
+    in-out property <[SearchRow]> search-journal: [];
+    in-out property <[SearchRow]> search-time: [];
+    in-out property <[SearchRow]> search-sleep: [];
+
+    // ---- weekly review ---------------------------------------------------
+    in-out property <string> review-title: "";
+    in-out property <string> review-compare: "";
+    in-out property <[InsightMetric]> review-metrics: [];
+    in-out property <[ChartBar]> review-bars: [];
+    in-out property <[HabitStatRow]> review-habits: [];
+    in-out property <string> review-note: "";
+    in-out property <string> review-note-status: "";
+
+    // ---- onboarding & quick panel ---------------------------------------
+    in-out property <bool> show-onboarding: false;
+    in-out property <int> onboarding-step: 0;
+    in-out property <[TemplateChip]> onboarding-templates: [];
+    in-out property <bool> show-quick-panel: false;
+    in-out property <string> quick-time-activity: "";
+    in-out property <string> quick-time-minutes: "";
+    in-out property <int> quick-time-category: 0;
+    in-out property <[HabitRow]> quick-habits: [];
+    // Incremented by the controller to return keyboard focus to the shortcuts scope.
+    in-out property <int> refocus-tick: 0;
+
+    // =====================================================================
+    // Personalization (settings v2)
+    // =====================================================================
+
+    // ---- home screen layout ---------------------------------------------
+    // Card ids in display order (index = position, value = stable card id).
+    in-out property <[int]> home-order: [];
+    // Only the effectively visible card ids in display order (TODAY uses this
+    // list directly so hidden cards never create empty layout slots).
+    in-out property <[int]> home-visible: [];
+    // Indexed by card id: effectively shown / compact variant / large variant.
+    in-out property <[bool]> home-enabled: [];
+    in-out property <[bool]> home-compact: [];
+    in-out property <[bool]> home-large: [];
+    in-out property <bool> home-empty: false;
+    in-out property <[HomeCardRow]> home-card-rows: [];
+    in-out property <bool> home-preview-open: false;
+    // Data for the individual home cards.
+    in-out property <string> home-active-habits: "0";
+    in-out property <string> home-active-habits-hint: "";
+    in-out property <int> home-daily-goals-pct: 0;
+    in-out property <string> home-daily-goals-label: "";
+    in-out property <string> home-daily-goals-hint: "";
+    in-out property <string> home-streak-value: "0";
+    in-out property <string> home-streak-hint: "";
+    in-out property <string> home-tasks-done: "0";
+    in-out property <string> home-tasks-done-hint: "";
+    in-out property <[HeatCell]> home-calendar-cells: [];
+    in-out property <string> home-calendar-hint: "";
+    in-out property <string> home-stat-day-value: "";
+    in-out property <string> home-stat-day-hint: "";
+    in-out property <string> home-stat-day-detail: "";
+    in-out property <string> home-stat-week-value: "";
+    in-out property <string> home-stat-week-hint: "";
+    in-out property <string> home-stat-week-detail: "";
+    in-out property <string> home-stat-month-value: "";
+    in-out property <string> home-stat-month-hint: "";
+    in-out property <string> home-stat-month-detail: "";
+    in-out property <string> home-reminders-next: "";
+    in-out property <string> home-reminders-hint: "";
+    in-out property <[StatLineRow]> home-upcoming: [];
+    in-out property <string> home-upcoming-empty: "";
+    in-out property <string> home-overall-value: "—";
+    in-out property <int> home-overall-percent: 0;
+    in-out property <string> home-overall-hint: "";
+    in-out property <string> home-sleep-duration: "—";
+    in-out property <string> home-sleep-duration-hint: "";
+    in-out property <string> home-sleep-wake: "—";
+    in-out property <string> home-sleep-wake-hint: "";
+    in-out property <string> home-sleep-goal-value: "";
+    in-out property <string> home-sleep-goal-hint: "";
+    in-out property <bool> home-sleep-goal-met: false;
+    in-out property <string> home-sleep-left: "";
+    in-out property <string> home-sleep-left-hint: "";
+    in-out property <string> home-nap-summary: "";
+    in-out property <string> home-nap-hint: "";
+    in-out property <[ChartBar]> home-sleep-bars: [];
+    in-out property <string> home-sleep-chart-hint: "";
+    in-out property <string> sleep-window-label: "";
+    in-out property <string> sleep-last-wake-label: "";
+
+    // ---- sleep display parameters & settings -----------------------------
+    in-out property <bool> sleep-show-quality: true;
+    in-out property <bool> sleep-show-bedtime: true;
+    in-out property <bool> sleep-show-wake: true;
+    in-out property <bool> sleep-show-consistency: true;
+    in-out property <bool> sleep-show-debt: true;
+    in-out property <bool> sleep-show-goal: true;
+    in-out property <bool> sleep-multiple-periods: false;
+    in-out property <string> sleep-bedtime-setting: "23:00";
+    in-out property <string> sleep-wake-setting: "07:00";
+    in-out property <bool> sleep-separate-weekend: false;
+    in-out property <string> sleep-weekend-bedtime: "23:30";
+    in-out property <string> sleep-weekend-wake: "09:00";
+    in-out property <[bool]> sleep-weekend-days: [false, false, false, false, false, true, true];
+    in-out property <string> sleep-nap-goal-text: "0";
+    in-out property <string> sleep-reminder-summary: "";
+    in-out property <string> sleep-schedule-preview: "";
+    // ---- sleep journal overlay (manual add / edit / delete history) ------
+    in-out property <bool> show-sleep-history: false;
+    in-out property <[SleepRecordRow]> sleep-history-rows: [];
+    in-out property <string> sleep-history-summary: "";
+    in-out property <bool> sleep-history-form-open: false;
+    in-out property <string> sleep-form-title: "Новая запись сна";
+    in-out property <string> sleep-form-date: "";
+    in-out property <int> sleep-form-kind: 0;
+    in-out property <string> sleep-form-bedtime: "23:00";
+    in-out property <string> sleep-form-wake: "07:00";
+    in-out property <int> sleep-form-quality: 3;
+    in-out property <string> sleep-form-editing-id: "";
+    in-out property <string> sleep-form-hint: "";
+    in-out property <string> confirm-delete-sleep: "";
+
+    // ---- analytics layout & extra statistics -----------------------------
+    in-out property <[AnalyticsBlockRow]> analytics-block-rows: [];
+    in-out property <[int]> analytics-order: [];
+    // Only the effectively visible analytics block ids in display order.
+    in-out property <[int]> analytics-visible: [];
+    in-out property <[bool]> analytics-enabled: [];
+    in-out property <[bool]> analytics-compact: [];
+    in-out property <bool> analytics-config-open: false;
+    in-out property <bool> analytics-empty: false;
+    in-out property <bool> insights-stale: false;
+    in-out property <string> insight-daily-text: "";
+    in-out property <string> insight-weekly-text: "";
+    in-out property <string> insight-monthly-text: "";
+    in-out property <string> insight-yearly-text: "";
+    in-out property <string> insight-habit-completion: "";
+    in-out property <string> insight-habit-completion-hint: "";
+    in-out property <string> insight-dynamics: "";
+    in-out property <string> insight-dynamics-hint: "";
+    in-out property <string> insight-streaks: "";
+    in-out property <string> insight-streaks-hint: "";
+    in-out property <string> insight-missed-days: "";
+    in-out property <string> insight-missed-days-hint: "";
+    in-out property <string> insight-successful-days: "";
+    in-out property <string> insight-successful-days-hint: "";
+    in-out property <string> insight-avg-completed: "";
+    in-out property <string> insight-avg-completed-hint: "";
+    in-out property <string> insight-overall-progress: "—";
+    in-out property <string> insight-overall-hint: "";
+    in-out property <string> insight-sleep-stats: "";
+    in-out property <string> insight-sleep-average: "";
+    in-out property <string> insight-sleep-average-hint: "";
+    in-out property <string> insight-wake-regularity: "";
+    in-out property <string> insight-wake-regularity-hint: "";
+    in-out property <string> insight-bedtime-regularity: "";
+    in-out property <string> insight-bedtime-regularity-hint: "";
+    in-out property <string> insight-nap-stats: "";
+    in-out property <string> insight-nap-hint: "";
+
+    // ---- notification rules ----------------------------------------------
+    in-out property <[NotificationRuleRow]> notification-rules: [];
+    in-out property <int> notification-editing: -1;
+    in-out property <string> notif-time: "";
+    in-out property <bool> notif-has-time: true;
+    in-out property <int> notif-frequency: 0;
+    in-out property <[bool]> notif-days: [true, true, true, true, true, true, true];
+    in-out property <string> notif-selected-label: "";
+    in-out property <string> notif-selected-hint: "";
+    in-out property <bool> notif-selected-available: true;
+
+    // ---- appearance ------------------------------------------------------
+    in-out property <int> settings-theme-mode: 0;
+    in-out property <int> settings-palette: 0;
+    in-out property <[PaletteRow]> palette-rows: [];
+    in-out property <int> settings-radius: 18;
+    in-out property <int> settings-density: 1;
+    in-out property <int> settings-ui-size: 1;
+    in-out property <int> settings-icon-style: 0;
+    in-out property <bool> settings-energy-saving: false;
+    in-out property <bool> settings-custom-colors: false;
+    in-out property <string> settings-custom-accent: "#C0491F";
+    in-out property <string> settings-custom-secondary: "#3D5A80";
+    in-out property <string> settings-custom-background: "#F1EDE5";
+    in-out property <string> settings-custom-surface: "#FBF9F4";
+    in-out property <string> settings-custom-text: "#211E1A";
+    in-out property <string> settings-custom-status: "";
+
+    // ---- general (additional) settings -----------------------------------
+    in-out property <int> settings-time-format: 0;
+    in-out property <int> settings-date-format: 0;
+    in-out property <string> settings-timezone-label: "Системный";
+    in-out property <bool> settings-timezone-custom: false;
+    in-out property <string> settings-now-preview: "";
+    in-out property <bool> settings-auto-refresh: true;
+
+    // ---- settings hub ----------------------------------------------------
+    in-out property <bool> settings-hub-visible: true;
+    in-out property <bool> settings-show-home: false;
+    in-out property <bool> settings-show-sleep: false;
+    in-out property <bool> settings-show-analytics: false;
+    in-out property <bool> settings-show-notifications: false;
+    in-out property <bool> settings-show-general: false;
+    in-out property <bool> settings-pin-home: false;
+    in-out property <bool> settings-pin-sleep: false;
+    in-out property <bool> settings-pin-analytics: false;
+    in-out property <bool> settings-pin-notifications: false;
+    in-out property <bool> settings-pin-general: false;
+    in-out property <int> settings-home-preview-count: 0;
+}

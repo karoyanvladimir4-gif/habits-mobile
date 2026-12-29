@@ -1,0 +1,173 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { I18n } from "../i18n.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { ActionButton, Card, Chip, FieldLabel, Icon, Tag, TextField, WideButton } from "../components.slint";
+
+// Quick capture (ember button in the masthead): a note for today's journal, a
+// time entry and one-tap habit ticks. Full-screen on phones so the virtual
+// keyboard never hides the fields.
+export component QuickPanel inherits Rectangle {
+    background: Theme.paper;
+
+    VerticalLayout {
+        Rectangle {
+            height: 68px;
+            background: Theme.masthead;
+
+            Text {
+                x: 18px;
+                y: 0;
+                width: parent.width - 18px - 104px;
+                height: 68px;
+                vertical-alignment: center;
+                text: I18n.k174;
+                color: Theme.masthead-ink;
+                font-size: 22px * Theme.font-scale;
+                font-weight: 800;
+                letter-spacing: -0.5px;
+                overflow: elide;
+            }
+            ActionButton {
+                x: parent.width - self.width - 12px;
+                y: 14px;
+                label: I18n.k023;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.close-quick-panel(); }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            width: parent.width;
+            vertical-scrollbar-policy: always-on;
+
+            VerticalLayout {
+                alignment: start;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 28px;
+                spacing: 12px;
+
+                if AppState.feature-journal : Card {
+                    spacing: 9px;
+                    FieldLabel { text: I18n.k175; }
+                    TextField {
+                        text <=> AppState.quick-note;
+                        placeholder: I18n.k176;
+                    }
+                    WideButton {
+                        horizontal-stretch: 1;
+                        label: I18n.k177;
+                        clicked => { Actions.quick-add-note(); }
+                    }
+                }
+
+                if AppState.feature-time : Card {
+                    spacing: 9px;
+                    FieldLabel { text: I18n.k178; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField {
+                            text <=> AppState.quick-time-activity;
+                            placeholder: I18n.k179;
+                            horizontal-stretch: 2;
+                        }
+                        TextField {
+                            text <=> AppState.quick-time-minutes;
+                            placeholder: I18n.k180;
+                            horizontal-stretch: 1;
+                            input-kind: 1;
+                        }
+                    }
+                    WideButton {
+                        horizontal-stretch: 1;
+                        label: I18n.k181;
+                        clicked => { Actions.quick-add-time(); }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Chip {
+                            label: I18n.k182;
+                            selected: AppState.quick-time-category == 0;
+                            clicked => { Actions.set-quick-time-category(0); }
+                        }
+                        Chip {
+                            label: I18n.k183;
+                            selected: AppState.quick-time-category == 1;
+                            clicked => { Actions.set-quick-time-category(1); }
+                        }
+                        Chip {
+                            label: I18n.k184;
+                            selected: AppState.quick-time-category == 2;
+                            clicked => { Actions.set-quick-time-category(2); }
+                        }
+                    }
+                }
+
+                if AppState.quick-habits.length > 0 : Card {
+                    spacing: 2px;
+                    FieldLabel { text: I18n.k185; }
+                    for habit in AppState.quick-habits : Rectangle {
+                        height: 52px;
+                        border-radius: 10px;
+                        background: row-touch.pressed ? Theme.surface-alt : transparent;
+
+                        row-touch := TouchArea {
+                            clicked => { Actions.quick-toggle-habit(habit.id); }
+                            mouse-cursor: pointer;
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            spacing: 11px;
+                            cross-axis-alignment: center;
+                            Rectangle {
+                                width: 28px;
+                                height: 28px;
+                                border-radius: 8px;
+                                background: habit.done ? Theme.green : (habit.skipped ? Theme.accent-soft : Theme.surface);
+                                border-width: habit.done ? 0px : 2px;
+                                border-color: habit.skipped ? Theme.accent : Theme.line-strong;
+                                if habit.done : Icon {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    icon: 9;
+                                    icon-size: 17px;
+                                    tint: Theme.on-green;
+                                }
+                                if habit.skipped && !habit.done : Rectangle {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    width: 11px;
+                                    height: 2.5px;
+                                    border-radius: 1.25px;
+                                    background: Theme.accent;
+                                }
+                            }
+                            Text {
+                                text: habit.name;
+                                color: habit.done ? Theme.muted : Theme.ink;
+                                font-size: 15px * Theme.font-scale;
+                                font-weight: 600;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            if habit.skipped : Tag { label: I18n.k186; }
+                            if habit.streak != "" : Text {
+                                text: habit.streak;
+                                color: Theme.signal;
+                                font-size: 11.5px * Theme.font-scale;
+                                font-weight: 700;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,392 @@
+import { Theme } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { Actions } from "../../actions.slint";
+import { ActionButton, Card, Chip, Divider, FieldLabel, TextField, WideButton } from "../../components.slint";
+import { CardHeading, CardHint, SectionReset, SectionTop, SegChips, StepSlider, ToggleRow } from "common.slint";
+
+// Small tappable colour swatch for the custom colours editor.
+component SwatchButton inherits Rectangle {
+    in property <color> tone;
+    in property <bool> selected: false;
+    callback picked();
+
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: root.tone;
+    border-width: 2px;
+    border-color: root.selected ? Theme.ink : Theme.line;
+
+    touch := TouchArea {
+        clicked => { root.picked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+export component AppearanceSection inherits VerticalLayout {
+    spacing: 12px;
+
+    SectionTop {
+        title: "Оформление";
+        hint: "Тема, палитра, свои цвета, форма, плотность и шрифт. Выбранное оформление применяется ко всем экранам, диалогам, графикам и элементам управления.";
+        pinned: AppState.settings-pin-appearance;
+        toggle-pin => { Actions.toggle-settings-pin("appearance"); }
+    }
+
+    // Live preview of the resolved theme.
+    Card {
+        spacing: 8px;
+        Rectangle {
+            background: Theme.paper;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.line;
+            height: 132px;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 7px;
+                Text {
+                    text: "Предпросмотр темы";
+                    color: Theme.ink;
+                    font-family: Theme.display-font;
+                    font-size: 19px * Theme.font-scale;
+                    font-weight: 700;
+                    letter-spacing: -0.2px;
+                }
+                Text {
+                    text: "Заголовки, карточки, кнопки и поля используют одни и те же токены.";
+                    color: Theme.muted;
+                    font-size: 12.5px * Theme.font-scale;
+                    wrap: word-wrap;
+                    preferred-width: 0px;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    ActionButton {
+                        label: "Кнопка";
+                        compact: true;
+                        clicked => { }
+                    }
+                    Chip {
+                        label: "Чип";
+                        selected: true;
+                        clicked => { }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: Theme.radius-md;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        Text {
+                            x: 10px;
+                            y: 0;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            text: "Поле";
+                            color: Theme.faint;
+                            font-size: 12px * Theme.font-scale;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- theme & palette ---------------------------------------------------
+    Card {
+        spacing: 10px;
+
+        CardHeading { text: "Тема"; }
+        SegChips {
+            options: ["Светлая", "Тёмная", "Системная"];
+            current: AppState.settings-theme-mode;
+            picked(index) => { Actions.set-theme-mode(index); }
+        }
+        CardHint {
+            text: AppState.settings-theme-mode == 2
+                ? "Тема следует настройке устройства: светлая или тёмная автоматически."
+                : (AppState.settings-theme-mode == 1
+                    ? "Тёмная тема каждого оформления собрана отдельно, а не инвертирована."
+                    : "Светлая тема каждого оформления с проверенным контрастом текста.");
+        }
+
+        Divider {}
+
+        CardHeading { text: "Готовая палитра"; }
+        CardHint { text: "Палитра меняет все цвета приложения — от фона и карточек до графиков и шапки."; }
+        for r in 4 : HorizontalLayout {
+            spacing: 8px;
+            for c in 2 : Rectangle {
+                property <int> idx: r * 2 + c;
+                horizontal-stretch: 1;
+                height: 70px;
+                border-radius: Theme.radius-md;
+                background: AppState.palette-rows[idx].paper;
+                border-width: 2px;
+                border-color: AppState.palette-rows[idx].selected ? Theme.accent : Theme.line;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 10px;
+                        background: AppState.palette-rows[idx].surface;
+                        border-width: 1px;
+                        border-color: AppState.palette-rows[idx].ink.with-alpha(0.25);
+
+                        Text {
+                            x: 5px;
+                            y: 3px;
+                            text: "Aa";
+                            color: AppState.palette-rows[idx].ink;
+                            font-size: 14px * Theme.font-scale;
+                            font-weight: 700;
+                        }
+                        Rectangle {
+                            x: 22px;
+                            y: 21px;
+                            width: 12px;
+                            height: 12px;
+                            border-radius: 6px;
+                            background: AppState.palette-rows[idx].accent;
+                            border-width: 1.5px;
+                            border-color: AppState.palette-rows[idx].surface;
+                        }
+                    }
+                    Text {
+                        text: AppState.palette-rows[idx].name;
+                        color: AppState.palette-rows[idx].ink;
+                        font-size: 12.5px * Theme.font-scale;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                }
+                TouchArea {
+                    clicked => { Actions.set-palette(idx); }
+                    mouse-cursor: pointer;
+                }
+            }
+        }
+
+        Divider {}
+
+        CardHeading { text: "Акцент"; }
+        SegChips {
+            options: ["Как в теме", "Ультрамарин", "Мох", "Слива"];
+            current: AppState.settings-accent;
+            picked(index) => { Actions.set-accent-index(index); }
+        }
+        CardHint { text: "«Как в теме» использует акцент выбранной палитры; остальные варианты заменяют его проверенной парой цветов для светлой и тёмной темы."; }
+    }
+
+    // ---- custom colours ----------------------------------------------------
+    Card {
+        spacing: 8px;
+
+        CardHeading { text: "Свои цвета"; }
+        ToggleRow {
+            title: "Использовать свои цвета";
+            hint: "Заменить готовую палитру собственными. Контраст текста, кнопок и подписей проверяется и при необходимости корректируется автоматически.";
+            checked: AppState.settings-custom-colors;
+            toggled => { Actions.toggle-custom-colors(); }
+        }
+
+        if AppState.settings-custom-colors : VerticalLayout {
+            spacing: 8px;
+
+            FieldLabel { text: "Основной акцент (#RRGGBB)"; }
+            TextField {
+                text <=> AppState.settings-custom-accent;
+                placeholder: "#C0491F";
+                a11y: "Основной акцентный цвет в формате hex";
+            }
+            FlexboxLayout {
+                spacing: 6px;
+                SwatchButton { tone: #C0491F; picked => { Actions.pick-custom-color(0, 0); } }
+                SwatchButton { tone: #2447E0; picked => { Actions.pick-custom-color(0, 1); } }
+                SwatchButton { tone: #2F6F4F; picked => { Actions.pick-custom-color(0, 2); } }
+                SwatchButton { tone: #7A3E8F; picked => { Actions.pick-custom-color(0, 3); } }
+                SwatchButton { tone: #0E7490; picked => { Actions.pick-custom-color(0, 4); } }
+                SwatchButton { tone: #B4532A; picked => { Actions.pick-custom-color(0, 5); } }
+            }
+
+            FieldLabel { text: "Вторичный цвет — сон и данные (#RRGGBB)"; }
+            TextField {
+                text <=> AppState.settings-custom-secondary;
+                placeholder: "#3D5A80";
+                a11y: "Вторичный цвет в формате hex";
+            }
+            FlexboxLayout {
+                spacing: 6px;
+                SwatchButton { tone: #3D5A80; picked => { Actions.pick-custom-color(1, 0); } }
+                SwatchButton { tone: #0E7490; picked => { Actions.pick-custom-color(1, 1); } }
+                SwatchButton { tone: #7A3E8F; picked => { Actions.pick-custom-color(1, 2); } }
+                SwatchButton { tone: #2F6F4F; picked => { Actions.pick-custom-color(1, 3); } }
+                SwatchButton { tone: #8A5A12; picked => { Actions.pick-custom-color(1, 4); } }
+                SwatchButton { tone: #B3265A; picked => { Actions.pick-custom-color(1, 5); } }
+            }
+
+            FieldLabel { text: "Цвет фона (#RRGGBB)"; }
+            TextField {
+                text <=> AppState.settings-custom-background;
+                placeholder: "#F1EDE5";
+                a11y: "Цвет фона в формате hex";
+            }
+            FieldLabel { text: "Цвет карточек (#RRGGBB)"; }
+            TextField {
+                text <=> AppState.settings-custom-surface;
+                placeholder: "#FBF9F4";
+                a11y: "Цвет карточек в формате hex";
+            }
+            FieldLabel { text: "Цвет текста (#RRGGBB)"; }
+            TextField {
+                text <=> AppState.settings-custom-text;
+                placeholder: "#211E1A";
+                a11y: "Цвет текста в формате hex";
+            }
+
+            if AppState.settings-custom-status != "" : Text {
+                text: AppState.settings-custom-status;
+                color: Theme.muted;
+                font-size: 12px * Theme.font-scale;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                WideButton {
+                    horizontal-stretch: 1;
+                    label: "Применить цвета";
+                    clicked => { Actions.apply-custom-colors(); }
+                }
+                WideButton {
+                    horizontal-stretch: 1;
+                    label: "Сбросить";
+                    kind: 1;
+                    clicked => { Actions.reset-custom-colors(); }
+                }
+            }
+            CardHint {
+                text: "Тёмная или светлая схема для своих цветов определяется по яркости фона. Если выбранные цвета дают слабый контраст, приложение бережно корректирует оттенок текста и кнопок.";
+            }
+        }
+    }
+
+    // ---- shapes, density & icons ------------------------------------------
+    Card {
+        spacing: 9px;
+
+        CardHeading { text: "Форма, плотность и шрифт"; }
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            FieldLabel { text: "Скругление карточек и кнопок"; horizontal-stretch: 1; }
+            Text {
+                text: AppState.settings-radius + " px";
+                color: Theme.accent-strong;
+                font-size: 13px * Theme.font-scale;
+                font-weight: 700;
+            }
+        }
+        StepSlider {
+            value: AppState.settings-radius;
+            minimum: 0;
+            maximum: 24;
+            step: 2;
+            changed(value) => { Actions.set-radius-slider(value); }
+        }
+
+        FieldLabel { text: "Плотность интерфейса"; }
+        SegChips {
+            options: ["Компактно", "Обычно", "Просторно"];
+            current: AppState.settings-density;
+            picked(index) => { Actions.set-density(index); }
+        }
+
+        FieldLabel { text: "Размер элементов управления"; }
+        SegChips {
+            options: ["Мелкий", "Обычный", "Крупный"];
+            current: AppState.settings-ui-size;
+            picked(index) => { Actions.set-ui-size(index); }
+        }
+
+        FieldLabel { text: "Стиль иконок"; }
+        SegChips {
+            options: ["Линейные", "Жирные", "С заливкой"];
+            current: AppState.settings-icon-style;
+            picked(index) => { Actions.set-icon-style(index); }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            FieldLabel { text: "Размер шрифта"; horizontal-stretch: 1; }
+            Text {
+                text: AppState.settings-font-scale + "%";
+                color: Theme.accent-strong;
+                font-size: 13px * Theme.font-scale;
+                font-weight: 700;
+            }
+        }
+        StepSlider {
+            value: AppState.settings-font-scale;
+            minimum: 85;
+            maximum: 115;
+            step: 5;
+            changed(value) => { Actions.set-font-scale(value); }
+        }
+    }
+
+    // ---- motion & energy ---------------------------------------------------
+    Card {
+        spacing: 4px;
+        CardHeading { text: "Движение и энергосбережение"; }
+        ToggleRow {
+            title: "Плавные анимации";
+            hint: "Короткие переходы, нажатия и появление элементов. Выключите для максимальной экономии.";
+            checked: AppState.settings-animations;
+            enabled: !AppState.settings-energy-saving;
+            toggled => { Actions.toggle-animations(); }
+        }
+        ToggleRow {
+            title: "Энергосбережение";
+            hint: "Отключает тени карточек и все анимации — заметно легче для слабых устройств.";
+            checked: AppState.settings-energy-saving;
+            toggled => { Actions.toggle-energy-saving(); }
+        }
+        if AppState.settings-energy-saving : Text {
+            text: "Энергосбережение включено: анимации и тени отключены.";
+            color: Theme.muted;
+            font-size: 12px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+    }
+
+    // ---- language ----------------------------------------------------------
+    Card {
+        spacing: 8px;
+        CardHeading { text: "Язык приложения"; }
+        SegChips {
+            options: ["Русский", "Հայերեն", "English"];
+            current: AppState.settings-language;
+            picked(index) => { Actions.set-language(index); }
+        }
+        CardHint { text: "Язык интерфейса меняется сразу. Новые разделы персонализации пока подписаны на русском."; }
+    }
+
+    SectionReset { reset => { Actions.reset-settings-section("appearance"); } }
+}

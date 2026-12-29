@@ -1,0 +1,969 @@
+import { ScrollView } from "std-widgets.slint";
+import { I18n } from "../i18n.slint";
+import { ChartBar, ChartOption } from "../models.slint";
+import { Theme } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { ActionButton, Card, ChoiceWrap, Divider, EmptyState, Icon, Progress, SectionTitle, Toggle, WideButton } from "../components.slint";
+
+// Compact progression chart: bars share the available width and grow from
+// the baseline. Captions are language-neutral numbers.
+component MiniBars inherits Rectangle {
+    in property <[ChartBar]> bars;
+    height: 56px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 2px;
+        cross-axis-alignment: end;
+        for bar in root.bars : Rectangle {
+            horizontal-stretch: 1;
+            height: max(2px, 56px * min(100, max(0, bar.value)) / 100);
+            border-radius: 3px;
+            background: bar.color;
+        }
+    }
+}
+
+// A labelled strip of vertical bars with fixed height (focus, sleep, weekday).
+component BarStrip inherits HorizontalLayout {
+    in property <[ChartBar]> bars;
+    in property <length> bar-height: 44px;
+
+    spacing: 3px;
+    horizontal-stretch: 1;
+
+    for bar in root.bars : Rectangle {
+        horizontal-stretch: 1;
+        height: root.bar-height;
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            border-radius: 3px;
+            background: Theme.surface-alt;
+        }
+        Rectangle {
+            x: 0;
+            y: root.bar-height - self.height;
+            width: parent.width;
+            height: max(3px, root.bar-height * min(100, max(0, bar.value)) / 100);
+            border-radius: 3px;
+            background: bar.color;
+        }
+    }
+}
+
+component ProgressChart inherits VerticalLayout {
+    in property <string> title;
+    in property <string> caption;
+    in property <[ChartBar]> bars;
+
+    spacing: 4px;
+
+    Text { text: root.title; color: Theme.ink; font-size: 13.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+    MiniBars { bars: root.bars; }
+    Text { text: root.caption; color: Theme.muted; font-size: 12px * Theme.font-scale; wrap: word-wrap; preferred-width: 0px; }
+}
+
+// One selectable parameter in the chart picker: a full-width row so long
+// titles stay readable on a narrow screen.
+component ChartOptionChip inherits Rectangle {
+    in property <ChartOption> option;
+    callback clicked();
+
+    height: 46px;
+    border-radius: Theme.radius-md;
+    background: root.option.selected ? Theme.accent-soft : (touch.pressed ? Theme.surface-alt : Theme.surface);
+    border-width: 1px;
+    border-color: root.option.selected ? Theme.accent : Theme.line;
+    animate background, border-color { duration: Theme.animations ? 140ms : 0ms; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 9px;
+        cross-axis-alignment: center;
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 7px;
+            background: root.option.selected ? Theme.accent : Theme.surface;
+            border-width: 1.5px;
+            border-color: root.option.selected ? Theme.accent : Theme.line-strong;
+
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                icon: 9;
+                icon-size: 15px;
+                tint: Theme.on-accent;
+                visible: root.option.selected;
+            }
+        }
+        Text {
+            text: root.option.title;
+            color: root.option.selected ? Theme.accent-strong : Theme.ink;
+            font-size: 13px * Theme.font-scale;
+            font-weight: root.option.selected ? 700 : 500;
+            overflow: elide;
+            preferred-width: 0px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+component HeatBlock inherits Rectangle {
+    in property <int> level: 0;
+
+    width: 5px;
+    height: 5px;
+    border-radius: 1.5px;
+    background: root.level == 3
+        ? Theme.accent
+        : root.level == 2
+            ? Theme.accent-soft
+            : root.level == 1
+                ? Theme.danger-soft
+                : Theme.track;
+}
+
+// One unlocked/locked achievement as a compact line: stamp, title, hint.
+component AchievementLine inherits Rectangle {
+    in property <bool> unlocked;
+    in property <string> title;
+    in property <string> hint;
+
+    height: 50px;
+
+    Rectangle {
+        x: 0;
+        y: 7px;
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        background: root.unlocked ? Theme.green-soft : Theme.surface-alt;
+
+        if root.unlocked : Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon: 9;
+            icon-size: 18px;
+            tint: Theme.green-ink;
+        }
+        if !root.unlocked : Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 10px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.faint;
+        }
+    }
+    Text {
+        x: 46px;
+        y: 5px;
+        width: parent.width - 46px;
+        height: 20px;
+        text: root.title;
+        color: root.unlocked ? Theme.ink : Theme.muted;
+        font-size: 13.5px * Theme.font-scale;
+        font-weight: 700;
+        overflow: elide;
+    }
+    Text {
+        x: 46px;
+        y: 25px;
+        width: parent.width - 46px;
+        height: 17px;
+        text: root.hint;
+        color: root.unlocked ? Theme.good : Theme.faint;
+        font-size: 12px * Theme.font-scale;
+        font-weight: root.unlocked ? 600 : 400;
+        overflow: elide;
+    }
+}
+
+// Label + large value + hint (statistic blocks).
+component StatValueCard inherits Card {
+    in property <string> title;
+    in property <string> value;
+    in property <string> hint: "";
+    in property <bool> compact-mode: false;
+
+    spacing: root.compact-mode ? 3px : 6px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    Text {
+        text: root.title;
+        color: Theme.muted;
+        font-size: 12px * Theme.font-scale;
+        font-weight: 700;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+    Text {
+        text: root.value;
+        color: Theme.ink;
+        font-size: (root.compact-mode ? 21px : 28px) * Theme.font-scale;
+        font-weight: 300;
+        letter-spacing: -0.6px;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+    if !root.compact-mode && root.hint != "" : Text {
+        text: root.hint;
+        color: Theme.muted;
+        font-size: 12px * Theme.font-scale;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+}
+
+// Title + one explanatory paragraph (best time, sleep summary).
+component TextBlockCard inherits Card {
+    in property <string> title;
+    in property <string> text;
+    in property <string> hint: "";
+    in property <bool> compact-mode: false;
+
+    spacing: root.compact-mode ? 4px : 8px;
+    content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+
+    if !root.compact-mode : SectionTitle { text: root.title; hint: root.hint; }
+    if root.compact-mode : Text {
+        text: root.title;
+        color: Theme.muted;
+        font-size: 12px * Theme.font-scale;
+        font-weight: 700;
+    }
+    Text {
+        text: root.text;
+        color: Theme.ink;
+        font-size: 13px * Theme.font-scale;
+        wrap: word-wrap;
+        preferred-width: 0px;
+    }
+}
+
+// One row of the configurable analytics block list.
+component BlockConfigRow inherits Rectangle {
+    in property <int> block-id: 0;
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> checked: false;
+    in property <bool> compact: false;
+    in property <bool> available: true;
+    in property <int> position: 0;
+
+    height: content.preferred-height + 10px;
+    border-radius: Theme.radius-md;
+    background: Theme.surface-alt;
+
+    content := VerticalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Text {
+                text: root.label;
+                color: root.available ? Theme.ink : Theme.faint;
+                font-size: 13.5px * Theme.font-scale;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+            Toggle {
+                checked: root.checked;
+                enabled: root.available;
+                toggled => { Actions.toggle-analytics-block(root.block-id); }
+            }
+        }
+        if !root.available : Text {
+            text: "Недоступно: включите нужный раздел или параметр сна в настройках";
+            color: Theme.faint;
+            font-size: 11px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        if root.available : HorizontalLayout {
+            spacing: 6px;
+            cross-axis-alignment: center;
+            ActionButton {
+                label: "↑";
+                a11y: "Переместить выше";
+                kind: 1;
+                compact: true;
+                clicked => { Actions.move-analytics-block(root.position, root.position - 1); }
+            }
+            ActionButton {
+                label: "↓";
+                a11y: "Переместить ниже";
+                kind: 1;
+                compact: true;
+                clicked => { Actions.move-analytics-block(root.position, root.position + 1); }
+            }
+            ActionButton {
+                label: root.compact ? "Компактно" : "Подробно";
+                kind: root.compact ? 0 : 1;
+                compact: true;
+                a11y: "Переключить компактный или подробный вид блока";
+                clicked => { Actions.toggle-analytics-block-compact(root.block-id); }
+            }
+        }
+    }
+}
+
+// One analytics block chosen by its catalog id; hidden blocks take no space.
+component AnalyticsSlot inherits VerticalLayout {
+    in property <int> block-id: 0;
+    in property <bool> compact-mode: false;
+
+    spacing: 0px;
+
+    // 0 — best time of day & frequently missed habits
+    if root.block-id == 0 : TextBlockCard {
+        title: "Лучшее время и пропуски";
+        text: AppState.insight-best-time + "\n" + AppState.insight-missed;
+        compact-mode: root.compact-mode;
+    }
+
+    // 1 — key metrics (only enabled modules)
+    if root.block-id == 1 : Card {
+        spacing: 2px;
+        content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+        if !root.compact-mode : Text {
+            text: "Ключевые показатели";
+            color: Theme.ink;
+            font-size: Theme.text-lg;
+            font-family: Theme.display-font;
+            font-weight: 700;
+            letter-spacing: -0.2px;
+        }
+        for metric[idx] in AppState.insight-metrics : VerticalLayout {
+            spacing: 2px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            if idx > 0 : Rectangle { height: 1px; background: Theme.line; }
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: end;
+                Text {
+                    text: metric.label;
+                    color: Theme.muted;
+                    font-size: 12.5px * Theme.font-scale;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    preferred-width: 0px;
+                }
+                Text {
+                    text: metric.value;
+                    color: Theme.ink;
+                    font-size: (root.compact-mode ? 18px : 23px) * Theme.font-scale;
+                    font-weight: 300;
+                    letter-spacing: -0.4px;
+                }
+            }
+            if !root.compact-mode && metric.hint != "" : Text {
+                text: metric.hint;
+                color: Theme.faint;
+                font-size: 11.5px * Theme.font-scale;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+        }
+    }
+
+    // 2..5 — daily / weekly / monthly / yearly statistics
+    if root.block-id == 2 : TextBlockCard {
+        title: "Статистика за день";
+        text: AppState.insight-daily-text;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 3 : TextBlockCard {
+        title: "Статистика за неделю";
+        text: AppState.insight-weekly-text;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 4 : TextBlockCard {
+        title: "Статистика за месяц";
+        text: AppState.insight-monthly-text;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 5 : TextBlockCard {
+        title: "Статистика за год";
+        text: AppState.insight-yearly-text;
+        compact-mode: root.compact-mode;
+    }
+
+    // 6..13 — habit & overall statistics
+    if root.block-id == 6 : StatValueCard {
+        title: "Процент выполнения привычек";
+        value: AppState.insight-habit-completion;
+        hint: AppState.insight-habit-completion-hint;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 7 : StatValueCard {
+        title: "Динамика прогресса";
+        value: AppState.insight-dynamics;
+        hint: AppState.insight-dynamics-hint;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 8 : StatValueCard {
+        title: "Серии привычек";
+        value: AppState.insight-streaks;
+        hint: AppState.insight-streaks-hint;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 9 : StatValueCard {
+        title: "Пропущенные дни";
+        value: AppState.insight-missed-days;
+        hint: AppState.insight-missed-days-hint;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 10 : StatValueCard {
+        title: "Успешные дни";
+        value: AppState.insight-successful-days;
+        hint: AppState.insight-successful-days-hint;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 11 : StatValueCard {
+        title: "Среднее выполненных привычек";
+        value: AppState.insight-avg-completed;
+        hint: AppState.insight-avg-completed-hint;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 12 : TextBlockCard {
+        title: "Сравнение периодов";
+        text: AppState.insight-compare == "" ? "Пока недостаточно данных для сравнения с прошлым периодом." : AppState.insight-compare;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 13 : StatValueCard {
+        title: "Общий прогресс";
+        value: AppState.insight-overall-progress;
+        hint: AppState.insight-overall-hint;
+        compact-mode: root.compact-mode;
+    }
+
+    // 14..18 — sleep statistics (only when the sleep module is on)
+    if root.block-id == 14 : TextBlockCard {
+        title: "Статистика сна";
+        text: AppState.insight-sleep-stats;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 15 : StatValueCard {
+        title: "Средняя продолжительность сна";
+        value: AppState.insight-sleep-average;
+        hint: AppState.insight-sleep-average-hint;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 16 : StatValueCard {
+        title: "Регулярность пробуждения";
+        value: AppState.insight-wake-regularity;
+        hint: AppState.insight-wake-regularity-hint;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 17 : StatValueCard {
+        title: "Регулярность отхода ко сну";
+        value: AppState.insight-bedtime-regularity;
+        hint: AppState.insight-bedtime-regularity-hint;
+        compact-mode: root.compact-mode;
+    }
+    if root.block-id == 18 : StatValueCard {
+        title: "Дневной сон";
+        value: AppState.insight-nap-stats;
+        hint: AppState.insight-nap-hint;
+        compact-mode: root.compact-mode;
+    }
+
+    // 19 — daily rhythm: focus (and sleep when enabled) for the last 14 days
+    if root.block-id == 19 : Card {
+        spacing: root.compact-mode ? 5px : 8px;
+        content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+        if !root.compact-mode : SectionTitle {
+            text: I18n.k101;
+            hint: AppState.insight-chart-caption;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Text { text: I18n.k102; color: Theme.muted; font-size: Theme.text-xs; width: 42px; }
+            BarStrip { horizontal-stretch: 1; bars: AppState.insight-focus-bars; bar-height: 44px; }
+        }
+        if !root.compact-mode : HorizontalLayout {
+            spacing: 8px;
+            Text { text: ""; width: 42px; }
+            HorizontalLayout {
+                spacing: 3px;
+                horizontal-stretch: 1;
+                for bar in AppState.insight-focus-bars : Text {
+                    text: bar.label;
+                    color: Theme.faint;
+                    font-size: 9px * Theme.font-scale;
+                    horizontal-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+        }
+        if AppState.feature-sleep : HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Text { text: I18n.k103; color: Theme.muted; font-size: Theme.text-xs; width: 42px; }
+            BarStrip { horizontal-stretch: 1; bars: AppState.insight-sleep-bars; bar-height: 34px; }
+        }
+        if !root.compact-mode && AppState.insight-highlights != "" : Text {
+            text: AppState.insight-highlights;
+            color: Theme.muted;
+            font-size: Theme.text-xs;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+    }
+
+    // 20 — year heatmap, score components and weekday rhythm
+    if root.block-id == 20 : Card {
+        spacing: 10px;
+        content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+        if !root.compact-mode : SectionTitle {
+            text: I18n.k104;
+            hint: I18n.k105;
+        }
+        HorizontalLayout {
+            spacing: 1px;
+            for col in 53 : VerticalLayout {
+                spacing: 1px;
+                for row in 7 : HeatBlock {
+                    level: AppState.insight-heatmap[col * 7 + row].level;
+                }
+            }
+        }
+
+        Divider {}
+
+        Text { text: I18n.k106; color: Theme.muted; font-size: Theme.text-xs; font-weight: 600; }
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Text { text: I18n.k107; color: Theme.muted; font-size: Theme.text-xs; width: 64px; overflow: elide; }
+            Progress { value: AppState.insight-habit-avg; horizontal-stretch: 1; }
+        }
+        if AppState.feature-time : HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Text { text: I18n.k108; color: Theme.muted; font-size: Theme.text-xs; width: 64px; overflow: elide; }
+            Progress { value: AppState.insight-time-avg; tone: Theme.warning; horizontal-stretch: 1; }
+        }
+        if AppState.feature-sleep : HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Text { text: I18n.k103; color: Theme.muted; font-size: Theme.text-xs; width: 64px; overflow: elide; }
+            Progress { value: AppState.insight-sleep-avg; tone: Theme.indigo; horizontal-stretch: 1; }
+        }
+        if !root.compact-mode && AppState.insight-components-caption != "" : Text {
+            text: AppState.insight-components-caption;
+            color: Theme.faint;
+            font-size: 10px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+
+        Divider {}
+
+        Text { text: I18n.k109; color: Theme.muted; font-size: Theme.text-xs; font-weight: 600; }
+        BarStrip { horizontal-stretch: 1; bars: AppState.insight-weekday-bars; bar-height: 44px; }
+        HorizontalLayout {
+            spacing: 4px;
+            for bar in AppState.insight-weekday-bars : Text {
+                text: bar.label;
+                color: Theme.faint;
+                font-size: 10px * Theme.font-scale;
+                horizontal-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+    }
+
+    // 21 — habit breakdown
+    if root.block-id == 21 : Card {
+        spacing: 8px;
+        content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+        SectionTitle { text: I18n.k107; hint: root.compact-mode ? "" : I18n.k110; }
+
+        if !root.compact-mode && AppState.insight-categories.length > 1 : ChoiceWrap {
+            options: AppState.insight-categories;
+            current: AppState.insight-category-filter;
+            picked(category) => { Actions.set-insight-category(category); }
+        }
+
+        if AppState.habit-stats.length == 0 : EmptyState {
+            title: I18n.k111;
+            body: I18n.k112;
+        }
+
+        for stat in AppState.habit-stats : VerticalLayout {
+            spacing: 4px;
+            padding-top: root.compact-mode ? 2px : 5px;
+            padding-bottom: root.compact-mode ? 2px : 5px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: stat.name;
+                    color: Theme.ink;
+                    font-size: Theme.text-sm;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text { text: stat.streak; color: Theme.accent-strong; font-size: Theme.text-xs; font-weight: 500; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Progress { value: stat.rate; horizontal-stretch: 1; }
+                Text { text: stat.done; color: Theme.muted; font-size: Theme.text-xs; }
+                Text { text: "/"; color: Theme.faint; font-size: Theme.text-xs; }
+                Text { text: stat.expected; color: Theme.muted; font-size: Theme.text-xs; }
+            }
+        }
+    }
+
+    // 22 — recommendations
+    if root.block-id == 22 : Card {
+        spacing: 8px;
+        content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+        SectionTitle { text: I18n.k113; hint: root.compact-mode ? "" : I18n.k114; }
+
+        if AppState.recommendations.length == 0 : EmptyState {
+            title: I18n.k115;
+            body: I18n.k116;
+        }
+
+        for item in AppState.recommendations : Rectangle {
+            height: item-body.preferred-height + 18px;
+
+            item-body := VerticalLayout {
+                x: 0;
+                y: 8px;
+                width: parent.width;
+                spacing: 3px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 2.5px;
+                        background: item.severity >= 4 ? Theme.danger : (item.severity == 3 ? Theme.warning : Theme.accent);
+                    }
+                    Text {
+                        text: item.title;
+                        color: Theme.ink;
+                        font-size: 13.5px * Theme.font-scale;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                }
+                if !root.compact-mode : Text {
+                    text: item.body;
+                    color: Theme.muted;
+                    font-size: 12.5px * Theme.font-scale;
+                    wrap: word-wrap;
+                    preferred-width: 0px;
+                }
+            }
+        }
+    }
+
+    // 23 — configurable progression charts
+    if root.block-id == 23 : Card {
+        spacing: root.compact-mode ? 6px : 10px;
+        content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: start;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                SectionTitle {
+                    text: AppState.charts-title;
+                    hint: root.compact-mode ? "" : I18n.k118;
+                }
+            }
+            ActionButton {
+                label: AppState.charts-config-open ? I18n.k326 : I18n.k325;
+                kind: AppState.charts-config-open ? 1 : 0;
+                compact: true;
+                clicked => { Actions.toggle-charts-config(); }
+            }
+        }
+        if AppState.charts-config-open : VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 6px;
+                cross-axis-alignment: center;
+                ActionButton {
+                    label: "−";
+                    kind: 1;
+                    compact: true;
+                    enabled: AppState.charts-count > 1;
+                    clicked => { Actions.step-charts-count(-1); }
+                }
+                Text {
+                    text: AppState.charts-count-label;
+                    color: Theme.ink;
+                    font-size: Theme.text-sm;
+                    font-weight: 600;
+                    min-width: 28px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ActionButton {
+                    label: "+";
+                    kind: 1;
+                    compact: true;
+                    enabled: AppState.charts-count < 50;
+                    clicked => { Actions.step-charts-count(1); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                ActionButton {
+                    label: I18n.k327;
+                    kind: 1;
+                    compact: true;
+                    clicked => { Actions.reset-charts(); }
+                }
+            }
+            Text {
+                text: AppState.charts-summary;
+                color: Theme.faint;
+                font-size: Theme.text-xs;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            for row in AppState.chart-option-rows : VerticalLayout {
+                spacing: 5px;
+                if row.starts-group && row.group != "" : Text {
+                    text: row.group;
+                    color: Theme.muted;
+                    font-size: Theme.text-xs;
+                    font-weight: 600;
+                }
+                ChartOptionChip {
+                    option: row.left;
+                    clicked => { Actions.toggle-chart-metric(row.left.index); }
+                }
+                if row.has-right : ChartOptionChip {
+                    option: row.right;
+                    clicked => { Actions.toggle-chart-metric(row.right.index); }
+                }
+            }
+        }
+        if AppState.chart-rows.length == 0 : Text {
+            text: I18n.k329;
+            color: Theme.muted;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        for chart-row in AppState.chart-rows : VerticalLayout {
+            spacing: 10px;
+            ProgressChart {
+                title: chart-row.left.title;
+                caption: chart-row.left.caption;
+                bars: chart-row.left.bars;
+            }
+            if chart-row.has-right : ProgressChart {
+                title: chart-row.right.title;
+                caption: chart-row.right.caption;
+                bars: chart-row.right.bars;
+            }
+        }
+    }
+
+    // 24 — achievements
+    if root.block-id == 24 && AppState.feature-achievements : Card {
+        spacing: 10px;
+        content-padding: Theme.energy-saving ? 12px : (root.compact-mode ? 12px : Theme.pad);
+        SectionTitle {
+            text: I18n.k139;
+            hint: AppState.achievements-summary;
+        }
+        for item in AppState.achievements-first : AchievementLine {
+            unlocked: item.unlocked;
+            title: item.title;
+            hint: item.hint;
+        }
+        for item in AppState.achievements-second : AchievementLine {
+            unlocked: item.unlocked;
+            title: item.title;
+            hint: item.hint;
+        }
+        for item in AppState.achievements-third : AchievementLine {
+            unlocked: item.unlocked;
+            title: item.title;
+            hint: item.hint;
+        }
+    }
+}
+
+export component InsightsPage inherits Rectangle {
+    background: Theme.paper;
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        vertical-scrollbar-policy: always-on;
+
+        VerticalLayout {
+            alignment: start;
+            padding-left: Theme.page-pad;
+            padding-right: Theme.page-pad;
+            padding-bottom: 24px;
+            spacing: Theme.gap;
+
+            ChoiceWrap {
+                options: [I18n.k094, I18n.k095, I18n.k096, I18n.k097];
+                current: AppState.insights-period == 7 ? I18n.k094 : (AppState.insights-period == 30 ? I18n.k095 : (AppState.insights-period == 90 ? I18n.k096 : I18n.k097));
+                picked(option) => {
+                    Actions.set-insights-period(option == I18n.k094 ? 7 : (option == I18n.k095 ? 30 : (option == I18n.k096 ? 90 : 365)));
+                }
+            }
+
+            // Screen composition: reorder, hide and resize analytics blocks.
+            HorizontalLayout {
+                spacing: 8px;
+                ActionButton {
+                    label: AppState.analytics-config-open ? "Скрыть настройки" : "Настроить анализ";
+                    kind: AppState.analytics-config-open ? 1 : 0;
+                    compact: true;
+                    clicked => { Actions.toggle-analytics-config(); }
+                }
+                if AppState.analytics-loading : Text {
+                    text: I18n.k098;
+                    color: Theme.muted;
+                    font-size: Theme.text-xs;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+
+            if AppState.analytics-config-open : Card {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: start;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text {
+                            text: "Блоки анализа";
+                            color: Theme.ink;
+                            font-size: Theme.text-lg;
+                            font-family: Theme.display-font;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "Включайте нужные показатели, меняйте порядок стрелками и выбирайте компактный или подробный вид. Скрытые блоки не занимают место.";
+                            color: Theme.muted;
+                            font-size: 12px * Theme.font-scale;
+                            wrap: word-wrap;
+                            preferred-width: 0px;
+                        }
+                    }
+                    ActionButton {
+                        label: "Сбросить";
+                        kind: 1;
+                        compact: true;
+                        clicked => { Actions.reset-analytics-blocks(); }
+                    }
+                }
+                for row[idx] in AppState.analytics-block-rows : BlockConfigRow {
+                    block-id: row.id;
+                    label: row.label;
+                    hint: row.hint;
+                    checked: row.visible;
+                    compact: row.compact;
+                    available: row.available;
+                    position: idx;
+                }
+            }
+
+            if AppState.insights-stale && !AppState.analytics-loading : Card {
+                spacing: 8px;
+                Text {
+                    text: "Показаны данные с момента последнего расчёта: автообновление статистики выключено.";
+                    color: Theme.muted;
+                    font-size: 12.5px * Theme.font-scale;
+                    wrap: word-wrap;
+                    preferred-width: 0px;
+                }
+                ActionButton {
+                    label: "Обновить статистику";
+                    kind: 0;
+                    compact: true;
+                    clicked => { Actions.refresh-insights(); }
+                }
+            }
+
+            if AppState.analytics-empty : Card {
+                spacing: 10px;
+                EmptyState {
+                    title: "Все блоки анализа скрыты";
+                    body: "Включите нужные показатели в настройках анализа или сбросьте состав блоков.";
+                }
+                WideButton {
+                    horizontal-stretch: 1;
+                    label: AppState.analytics-config-open ? "Настроить анализ" : "Открыть настройки анализа";
+                    clicked => { Actions.toggle-analytics-config(); }
+                }
+            }
+
+            if !AppState.analytics-empty : Text {
+                text: AppState.insights-summary;
+                color: Theme.muted;
+                font-size: Theme.text-xs;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+
+            if !AppState.analytics-empty : FlexboxLayout {
+                spacing: 6px;
+                ActionButton {
+                    label: "Обновить";
+                    kind: 1;
+                    compact: true;
+                    enabled: !AppState.analytics-loading;
+                    clicked => { Actions.refresh-insights(); }
+                }
+                ActionButton { label: I18n.k100; kind: 1; compact: true; clicked => { Actions.export-report(0); } }
+                ActionButton { label: "JSON"; kind: 1; compact: true; clicked => { Actions.export-report(1); } }
+                ActionButton { label: "CSV"; kind: 1; compact: true; clicked => { Actions.export-report(2); } }
+                ActionButton { label: "HTML"; kind: 1; compact: true; clicked => { Actions.export-report(3); } }
+            }
+
+            // Only the visible blocks, in the user's order.
+            for block in AppState.analytics-visible : AnalyticsSlot {
+                block-id: block;
+                compact-mode: AppState.analytics-compact[block];
+            }
+        }
+    }
+}

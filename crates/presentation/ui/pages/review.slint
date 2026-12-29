@@ -1,0 +1,179 @@
+import { ScrollView } from "std-widgets.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { ActionButton, Card, EmptyState, IconButton, Progress, SectionTitle, TextArea, WideButton } from "../components.slint";
+
+component ReviewMetric inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> hint;
+
+    horizontal-stretch: 1;
+    spacing: 1px;
+
+    Text { text: root.label; color: Theme.muted; font-size: 11.5px * Theme.font-scale; font-weight: 700; overflow: elide; }
+    Text { text: root.value; color: Theme.ink; font-size: 27px * Theme.font-scale; font-weight: 300; letter-spacing: -0.7px; }
+    Text { text: root.hint; color: Theme.faint; font-size: 11.5px * Theme.font-scale; overflow: elide; }
+}
+
+// Weekly review: rhythm of the week, habit breakdown and a saved reflection.
+export component ReviewPage inherits Rectangle {
+    background: Theme.paper;
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        vertical-scrollbar-policy: always-on;
+
+        VerticalLayout {
+            alignment: start;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 14px;
+            padding-bottom: 28px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                cross-axis-alignment: center;
+                IconButton { compact: true; icon: 6; clicked => { Actions.review-prev(); } }
+                Text {
+                    text: AppState.review-title;
+                    color: Theme.ink;
+                    font-size: 17px * Theme.font-scale;
+                    font-weight: 700;
+                    letter-spacing: -0.2px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                ActionButton { label: I18n.k187; kind: 1; compact: true; clicked => { Actions.review-current(); } }
+                IconButton { compact: true; icon: 7; clicked => { Actions.review-next(); } }
+            }
+
+            if AppState.review-compare != "" : Text {
+                text: AppState.review-compare;
+                color: Theme.muted;
+                font-size: Theme.text-sm;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+
+            Card {
+                spacing: 12px;
+                // Six review metrics: three rows of two.
+                for row in 3 : HorizontalLayout {
+                    spacing: 14px;
+                    ReviewMetric {
+                        horizontal-stretch: 1;
+                        label: AppState.review-metrics[row * 2].label;
+                        value: AppState.review-metrics[row * 2].value;
+                        hint: AppState.review-metrics[row * 2].hint;
+                    }
+                    ReviewMetric {
+                        horizontal-stretch: 1;
+                        label: AppState.review-metrics[row * 2 + 1].label;
+                        value: AppState.review-metrics[row * 2 + 1].value;
+                        hint: AppState.review-metrics[row * 2 + 1].hint;
+                    }
+                }
+            }
+
+            Card {
+                spacing: 9px;
+                SectionTitle { text: I18n.k188; hint: I18n.k189; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    for bar in AppState.review-bars : Rectangle {
+                        horizontal-stretch: 1;
+                        height: 60px;
+                        Rectangle {
+                            x: 0; y: 0; width: parent.width; height: parent.height;
+                            border-radius: 4px; background: Theme.surface-alt;
+                        }
+                        Rectangle {
+                            x: 0; y: 60px - self.height; width: parent.width;
+                            height: max(4px, 60px * bar.value / 100);
+                            border-radius: 4px; background: bar.color;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    for bar in AppState.review-bars : Text {
+                        text: bar.label;
+                        color: Theme.faint;
+                        font-size: 11px * Theme.font-scale;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            Card {
+                spacing: 9px;
+                SectionTitle { text: I18n.k190; hint: I18n.k191; }
+                if AppState.review-habits.length == 0 : EmptyState {
+                    title: I18n.k192;
+                    body: I18n.k193;
+                }
+                for stat in AppState.review-habits : VerticalLayout {
+                    spacing: 5px;
+                    padding-top: 5px;
+                    padding-bottom: 5px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: stat.name;
+                            color: Theme.ink;
+                            font-size: 13.5px * Theme.font-scale;
+                            font-weight: 700;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text { text: stat.streak; color: Theme.signal; font-size: 11.5px * Theme.font-scale; font-weight: 700; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        Progress { value: stat.rate; horizontal-stretch: 1; }
+                        Text { text: stat.done; color: Theme.muted; font-size: 12px * Theme.font-scale; font-weight: 600; }
+                        Text { text: "/"; color: Theme.faint; font-size: 12px * Theme.font-scale; }
+                        Text { text: stat.expected; color: Theme.muted; font-size: 12px * Theme.font-scale; font-weight: 600; }
+                    }
+                }
+            }
+
+            Card {
+                spacing: 9px;
+                SectionTitle {
+                    text: I18n.k194;
+                    hint: I18n.k195;
+                }
+                TextArea {
+                    text <=> AppState.review-note;
+                    height: 124px;
+                    placeholder: I18n.k196;
+                    edited => { Actions.review-note-edited(); }
+                }
+                WideButton {
+                    horizontal-stretch: 1;
+                    label: I18n.k197;
+                    clicked => { Actions.save-review-note(); }
+                }
+                if AppState.review-note-status != "" : Text {
+                    text: AppState.review-note-status;
+                    color: Theme.muted;
+                    font-size: 12px * Theme.font-scale;
+                    wrap: word-wrap;
+                    preferred-width: 0px;
+                }
+            }
+        }
+    }
+}

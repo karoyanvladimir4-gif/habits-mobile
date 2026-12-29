@@ -1,0 +1,306 @@
+import { ScrollView } from "std-widgets.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { ActionButton, Card, Chip, ChoiceWrap, Divider, EmptyState, FieldLabel, Icon, IconButton, RatingPicker, SectionTitle, TextArea, TextField, WideButton } from "../components.slint";
+
+export component JournalPage inherits Rectangle {
+    background: Theme.paper;
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        vertical-scrollbar-policy: always-on;
+
+        VerticalLayout {
+            alignment: start;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 14px;
+            padding-bottom: 28px;
+            spacing: 12px;
+
+            // ---- editor ----------------------------------------------------
+            Card {
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 2px;
+                    cross-axis-alignment: center;
+                    IconButton { compact: true; icon: 6; clicked => { Actions.journal-prev(); } }
+                    Text {
+                        text: AppState.journal-date-label;
+                        color: Theme.ink;
+                        font-size: Theme.text-lg;
+                        font-weight: 700;
+                        letter-spacing: -0.3px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    IconButton { compact: true; icon: 7; clicked => { Actions.journal-next(); } }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    WideButton {
+                        horizontal-stretch: 1;
+                        label: I18n.k140;
+                        clicked => { Actions.save-journal(); }
+                    }
+                    ActionButton {
+                        label: I18n.k002;
+                        kind: 1;
+                        compact: true;
+                        clicked => { Actions.journal-today(); }
+                    }
+                    if AppState.journal-has-entry : IconButton {
+                        icon: 10;
+                        active: AppState.journal-pinned;
+                        clicked => { Actions.toggle-journal-pin(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    cross-axis-alignment: center;
+                    Text {
+                        text: AppState.journal-status;
+                        color: Theme.muted;
+                        font-size: 12px * Theme.font-scale;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    if AppState.journal-has-entry && !AppState.confirm-delete-journal : ActionButton {
+                        label: I18n.k142;
+                        kind: 1;
+                        compact: true;
+                        clicked => { Actions.request-delete-journal(); }
+                    }
+                }
+                if AppState.confirm-delete-journal : HorizontalLayout {
+                    spacing: 6px;
+                    cross-axis-alignment: center;
+                    Text {
+                        text: I18n.k141;
+                        color: Theme.danger;
+                        font-size: Theme.text-sm;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                    }
+                    ActionButton {
+                        label: I18n.k042;
+                        kind: 2;
+                        compact: true;
+                        clicked => { Actions.delete-journal(); }
+                    }
+                    ActionButton {
+                        label: I18n.k043;
+                        kind: 1;
+                        compact: true;
+                        clicked => { Actions.cancel-delete-journal(); }
+                    }
+                }
+
+                Divider {}
+
+                FieldLabel { text: I18n.k143; }
+                ChoiceWrap {
+                    options: [I18n.k144, I18n.k145, I18n.k146, I18n.k147];
+                    current: "";
+                    picked(option) => {
+                        if (option == I18n.k144) { Actions.apply-journal-prompt(0); }
+                        if (option == I18n.k145) { Actions.apply-journal-prompt(1); }
+                        if (option == I18n.k146) { Actions.apply-journal-prompt(2); }
+                        if (option == I18n.k147) { Actions.apply-journal-prompt(3); }
+                    }
+                }
+
+                FieldLabel { text: I18n.k148; }
+                TextField {
+                    text <=> AppState.journal-title;
+                    placeholder: I18n.k149;
+                    edited => { Actions.journal-edited(); }
+                }
+
+                FieldLabel { text: I18n.k150; }
+                TextArea {
+                    text <=> AppState.journal-content;
+                    height: 176px;
+                    edited => { Actions.journal-edited(); Actions.recount-journal(); }
+                }
+                Text {
+                    text: AppState.journal-count;
+                    color: Theme.faint;
+                    font-size: 11.5px * Theme.font-scale;
+                    horizontal-alignment: right;
+                }
+
+                FieldLabel { text: I18n.k151; }
+                TextField {
+                    text <=> AppState.journal-tags;
+                    placeholder: I18n.k152;
+                    edited => { Actions.journal-edited(); }
+                }
+
+                FieldLabel { text: I18n.k153; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+                    RatingPicker {
+                        value: AppState.journal-mood;
+                        picked(value) => { Actions.set-journal-mood(value); }
+                    }
+                    Text {
+                        text: AppState.journal-mood-label;
+                        color: Theme.muted;
+                        font-size: 12px * Theme.font-scale;
+                        font-weight: 500;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                }
+
+                FieldLabel { text: I18n.k154; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+                    RatingPicker {
+                        value: AppState.journal-energy;
+                        picked(value) => { Actions.set-journal-energy(value); }
+                    }
+                    Text {
+                        text: AppState.journal-energy-label;
+                        color: Theme.muted;
+                        font-size: 12px * Theme.font-scale;
+                        font-weight: 500;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // ---- recent entries --------------------------------------------
+            Card {
+                spacing: 9px;
+                SectionTitle { text: I18n.k155; hint: I18n.k156; }
+
+                TextField {
+                    text <=> AppState.journal-search;
+                    placeholder: I18n.k157;
+                    on-paper: true;
+                    input-kind: 3;
+                    edited => { Actions.run-journal-search(); }
+                    accepted => { Actions.run-journal-search(); }
+                }
+
+                if AppState.journal-tag-filters.length > 0 : FlexboxLayout {
+                    spacing: 6px;
+                    for tag in AppState.journal-tag-filters : Chip {
+                        label: tag.label;
+                        selected: tag.selected;
+                        clicked => { Actions.filter-journal-tag(tag.tag); }
+                    }
+                }
+
+                if AppState.journal-stats != "" : Text {
+                    text: AppState.journal-stats;
+                    color: Theme.muted;
+                    font-size: 12px * Theme.font-scale;
+                    wrap: word-wrap;
+                    preferred-width: 0px;
+                }
+
+                if AppState.journal-memory-date != "" : Rectangle {
+                    border-radius: Theme.radius-md;
+                    background: Theme.surface-alt;
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        VerticalLayout {
+                            vertical-stretch: 1;
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text {
+                                text: AppState.journal-memory-label;
+                                color: Theme.accent;
+                                font-size: 11.5px * Theme.font-scale;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: AppState.journal-memory-text;
+                                color: Theme.muted;
+                                font-size: 12px * Theme.font-scale;
+                                overflow: elide;
+                            }
+                        }
+                        ActionButton {
+                            label: I18n.k158;
+                            kind: 1;
+                            compact: true;
+                            clicked => { Actions.open-journal-memory(); }
+                        }
+                    }
+                }
+
+                if AppState.journal-entries.length == 0 : EmptyState {
+                    title: AppState.journal-empty-title;
+                    body: AppState.journal-empty-body;
+                }
+
+                for entry in AppState.journal-entries : Rectangle {
+                    height: 60px;
+                    border-radius: 10px;
+                    background: entry-touch.pressed ? Theme.surface-alt : transparent;
+
+                    VerticalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 2px;
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 5px;
+                            cross-axis-alignment: center;
+                            if entry.pinned : Icon {
+                                icon: 10;
+                                icon-size: 13px;
+                                filled: true;
+                                tint: Theme.signal;
+                            }
+                            Text {
+                                text: entry.label;
+                                color: Theme.ink;
+                                font-size: Theme.text-sm;
+                                font-weight: 700;
+                            }
+                        }
+                        Text {
+                            text: entry.excerpt;
+                            color: Theme.muted;
+                            font-size: 12px * Theme.font-scale;
+                            overflow: elide;
+                        }
+                    }
+
+                    entry-touch := TouchArea {
+                        clicked => { Actions.load-journal(entry.date); }
+                        mouse-cursor: pointer;
+                    }
+                }
+
+                WideButton {
+                    horizontal-stretch: 1;
+                    label: I18n.k159;
+                    kind: 1;
+                    compact: true;
+                    clicked => { Actions.export-journal(); }
+                }
+            }
+        }
+    }
+}

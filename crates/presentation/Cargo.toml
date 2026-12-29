@@ -1,0 +1,103 @@
+[package]
+name = "habits-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Habits for Android: Rust-first offline habit, sleep, time and journal tracker"
+readme = "../../README.md"
+
+[lib]
+name = "habits_mobile"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "habits-mobile-preview"
+path = "src/main.rs"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[dependencies]
+habits-domain.workspace = true
+habits-application.workspace = true
+habits-analytics.workspace = true
+habits-infrastructure.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# On Android only the lightweight pieces of Slint are enabled: the
+# android-activity backend (which brings its own Skia renderer) and the
+# minimal compatibility layer. Desktop-only renderers, accessibility and tray
+# integration are left out, which keeps the APK and the build slim.
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-android-activity-06",
+] }
+
+# Desktop build: the same mobile UI runs in a phone-sized window as
+# `habits-mobile-preview`, which is handy for development and UI checks.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.19", features = ["backend-winit", "renderer-software"] }
+
+[lints]
+workspace = true
+
+# --- Android packaging (cargo-apk2) -----------------------------------------
+[package.metadata.android]
+package = "com.habits.mobile"
+apk_name = "habits-mobile"
+build_targets = ["aarch64-linux-android"]
+resources = "android/res"
+manifest_override = "android/AndroidManifest.xml"
+use_aapt2 = true
+
+# Note: `include_cplusplus_shared` is intentionally NOT enabled. The final
+# libhabits_mobile.so has no DT_NEEDED entry for libc++_shared.so (Skia and the
+# Rust code are linked statically against the C++ runtime), so bundling the
+# 9.5 MB NDK runtime would only waste ~2.4 MB of APK space.
+
+[package.metadata.android.sdk]
+# API 26 (Android 8.0) is the minimum supported by Slint's Android backend.
+min_sdk_version = 26
+target_sdk_version = 36
+
+# Self-signed distribution key for direct APK installation (sideloading).
+# For Google Play, replace it with your own upload key.
+[package.metadata.android.signing.release]
+path = "android/habits-release.keystore"
+keystore_password = "habits-mobile"
+key_alias = "habits"
+key_password = "habits-mobile"
+
+[package.metadata.android.application]
+label = "Привычки"
+icon = "@mipmap/ic_launcher"
+theme = "@style/HabitsTheme"
+allow_backup = true
+extract_native_libs = true
+
+[[package.metadata.android.application.activity]]
+name = "android.app.NativeActivity"
+label = "Привычки"
+launch_mode = "singleTask"
+orientation = "unspecified"
+config_changes = "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density|fontScale"
+window_soft_input_mode = "adjustResize"
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+value = "habits_mobile"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]

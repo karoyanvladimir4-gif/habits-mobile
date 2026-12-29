@@ -1,0 +1,83 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/domain",
+    "crates/application",
+    "crates/analytics",
+    "crates/infrastructure",
+    "crates/presentation",
+]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+
+[workspace.dependencies]
+# --- internal crates -------------------------------------------------------
+habits-domain = { path = "crates/domain" }
+habits-application = { path = "crates/application" }
+habits-analytics = { path = "crates/analytics" }
+habits-infrastructure = { path = "crates/infrastructure" }
+
+# --- third party -----------------------------------------------------------
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+chrono = { version = "0.4.46", features = ["serde"] }
+criterion = "0.8"
+rand = "0.8"
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.29", features = ["v4", "serde"] }
+zeroize = "1"
+
+[workspace.lints.rust]
+# `deny` rather than `forbid`: Slint's generated code carries local allows.
+# Hand-written code in this workspace stays unsafe-free, except for the
+# `android_main` entry point marker required by android-activity.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+too_many_lines = "allow"
+cast_precision_loss = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+
+# --- size- and memory-oriented build profiles ------------------------------
+# The mobile APK is distributed for low-end phones, so the release profile
+# optimises for the smallest binary: size-first codegen, fat LTO, one codegen
+# unit, abort-on-panic (no unwinder tables) and stripped symbols.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+debug = 0
+incremental = false
+
+# Develop/debug builds keep no DWARF debug info and no incremental cache: this
+# keeps `target/` small (well under the 5 GB budget) and builds faster in CI.
+[profile.dev]
+debug = 0
+incremental = false
+strip = "debuginfo"
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.test]
+debug = 0
+incremental = false

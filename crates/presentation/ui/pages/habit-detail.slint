@@ -1,0 +1,301 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { I18n } from "../i18n.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { ActionButton, Card, FieldLabel, IconButton, TextField, WideButton } from "../components.slint";
+
+component HeatSquare inherits Rectangle {
+    in property <int> level: 0;
+
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    background: root.level == 3
+        ? Theme.green
+        : root.level == 2
+            ? Theme.warning
+            : root.level == 1
+                ? Theme.danger-soft
+                : root.level == 4
+                    ? Theme.accent
+                    : Theme.surface-alt;
+    border-width: root.level == 0 ? 1px : 0px;
+    border-color: Theme.line;
+}
+
+component LegendLine inherits HorizontalLayout {
+    in property <color> swatch;
+    in property <string> label;
+    spacing: 7px;
+    cross-axis-alignment: center;
+
+    Rectangle {
+        width: 9px;
+        height: 9px;
+        border-radius: 3px;
+        background: root.swatch;
+        border-width: 1px;
+        border-color: rgba(0, 0, 0, 0.08);
+    }
+    Text {
+        text: root.label;
+        color: Theme.muted;
+        font-size: 11.5px * Theme.font-scale;
+    }
+}
+
+// Habit card: a full-screen overlay on phones with the 12-week history,
+// today's note, skip, pause and "mark yesterday". Opens with the same ink
+// masthead as the secondary screens.
+export component HabitDetail inherits Rectangle {
+    background: Theme.paper;
+
+    VerticalLayout {
+        // Masthead
+        Rectangle {
+            height: 68px;
+            background: Theme.masthead;
+
+            IconButton {
+                x: 6px;
+                y: 10px;
+                kind: 1;
+                icon: 6;
+                clicked => { Actions.close-habit-detail(); }
+            }
+            Text {
+                x: 62px;
+                y: 0;
+                width: parent.width - 62px - 100px;
+                height: 68px;
+                vertical-alignment: center;
+                text: AppState.detail-title;
+                color: Theme.masthead-ink;
+                font-size: 22px * Theme.font-scale;
+                font-weight: 800;
+                letter-spacing: -0.5px;
+                overflow: elide;
+            }
+            ActionButton {
+                x: parent.width - self.width - 12px;
+                y: 14px;
+                label: I18n.k023;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.close-habit-detail(); }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            width: parent.width;
+            vertical-scrollbar-policy: always-on;
+
+            VerticalLayout {
+                alignment: start;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 14px;
+                padding-bottom: 28px;
+                spacing: 12px;
+
+                Card {
+                    spacing: 5px;
+                    Text {
+                        text: AppState.detail-subtitle;
+                        color: Theme.muted;
+                        font-size: 13px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    Text {
+                        text: AppState.detail-stats;
+                        color: Theme.ink;
+                        font-size: 14px * Theme.font-scale;
+                        font-weight: 700;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    if AppState.detail-goal != "" : Text {
+                        text: AppState.detail-goal;
+                        color: Theme.muted;
+                        font-size: 12px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    if AppState.detail-pause != "" : Text {
+                        text: AppState.detail-pause;
+                        color: Theme.accent;
+                        font-size: 12px * Theme.font-scale;
+                        font-weight: 700;
+                    }
+                    if AppState.detail-subtasks != "" : Text {
+                        text: "Состав: " + AppState.detail-subtasks;
+                        color: Theme.ink;
+                        font-size: 12.5px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                }
+
+                if AppState.detail-suggestion != "" : Card {
+                    spacing: 8px;
+                    Text {
+                        text: "Подсказка по сложности";
+                        color: Theme.accent;
+                        font-size: Theme.text-xs;
+                        font-weight: 800;
+                        letter-spacing: 0.4px;
+                    }
+                    Text {
+                        text: AppState.detail-suggestion;
+                        color: Theme.ink;
+                        font-size: Theme.text-sm;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        WideButton {
+                            horizontal-stretch: 1;
+                            label: AppState.detail-suggestion-kind == 1 ? "Повысить цель" : "Снизить цель";
+                            compact: true;
+                            clicked => { Actions.detail-accept-suggestion(); }
+                        }
+                        WideButton {
+                            horizontal-stretch: 1;
+                            label: "Оставить как есть";
+                            kind: 1;
+                            compact: true;
+                            clicked => { Actions.detail-dismiss-suggestion(); }
+                        }
+                    }
+                }
+
+                if AppState.detail-quick-dates.length > 0 : Card {
+                    spacing: 8px;
+                    FieldLabel { text: "Быстрое заполнение: последние 7 дней"; }
+                    FlexboxLayout {
+                        spacing: 6px;
+                        for i in 7 : ActionButton {
+                            label: AppState.detail-quick-labels[i] + (AppState.detail-quick-done[i] ? " ✓" : "");
+                            kind: AppState.detail-quick-done[i] ? 0 : 1;
+                            compact: true;
+                            clicked => { Actions.detail-toggle-day(AppState.detail-quick-dates[i]); }
+                        }
+                    }
+                }
+
+                if AppState.detail-history != "" : Card {
+                    spacing: 6px;
+                    FieldLabel { text: "История целей и расписаний"; }
+                    Text {
+                        text: AppState.detail-history;
+                        color: Theme.muted;
+                        font-size: 12px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                }
+
+                Card {
+                    spacing: 10px;
+                    FieldLabel { text: I18n.k024; }
+                    // 12 weeks as rows of weeks, days run down each column.
+                    VerticalLayout {
+                        spacing: 5px;
+                        for row in 7 : HorizontalLayout {
+                            spacing: 5px;
+                            for col in 12 : HeatSquare {
+                                level: AppState.detail-heatmap[col * 7 + row].level;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        LegendLine { swatch: Theme.green; label: I18n.k025; }
+                        LegendLine { swatch: Theme.warning; label: I18n.k026; }
+                        LegendLine { swatch: Theme.danger-soft; label: I18n.k027; }
+                        LegendLine { swatch: Theme.accent; label: I18n.k028; }
+                    }
+                }
+
+                Card {
+                    spacing: 9px;
+                    Text {
+                        text: AppState.detail-today-status;
+                        color: Theme.ink;
+                        font-size: 14px * Theme.font-scale;
+                        font-weight: 700;
+                    }
+                    if AppState.detail-has-entry : VerticalLayout {
+                        spacing: 6px;
+                        FieldLabel { text: I18n.k029; }
+                        TextField {
+                            text <=> AppState.detail-note;
+                            placeholder: I18n.k030;
+                        }
+                        WideButton {
+                            horizontal-stretch: 1;
+                            label: I18n.k031;
+                            compact: true;
+                            kind: 1;
+                            clicked => { Actions.detail-save-note(); }
+                        }
+                    }
+                    if !AppState.detail-has-entry : Text {
+                        text: I18n.k032;
+                        color: Theme.muted;
+                        font-size: 12.5px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    WideButton {
+                        horizontal-stretch: 1;
+                        label: AppState.detail-done-today ? I18n.k033 : I18n.k034;
+                        kind: AppState.detail-done-today ? 1 : 0;
+                        clicked => { Actions.detail-mark-today(); }
+                    }
+                    WideButton {
+                        horizontal-stretch: 1;
+                        label: I18n.k035;
+                        kind: 1;
+                        clicked => { Actions.detail-mark-yesterday(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    WideButton {
+                        horizontal-stretch: 1;
+                        label: AppState.detail-skipped ? I18n.k036 : I18n.k037;
+                        kind: 1;
+                        clicked => { Actions.detail-skip-today(); }
+                    }
+                    WideButton {
+                        horizontal-stretch: 1;
+                        label: AppState.detail-paused ? I18n.k038 : I18n.k039;
+                        kind: 1;
+                        clicked => {
+                            if (AppState.detail-paused) {
+                                Actions.detail-unpause();
+                            } else {
+                                Actions.detail-pause-week();
+                            }
+                        }
+                    }
+                }
+                WideButton {
+                    horizontal-stretch: 1;
+                    label: I18n.k040;
+                    kind: 1;
+                    clicked => { Actions.detail-edit(); }
+                }
+            }
+        }
+    }
+}

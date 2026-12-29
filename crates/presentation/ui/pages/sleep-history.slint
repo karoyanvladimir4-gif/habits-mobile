@@ -1,0 +1,234 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { ActionButton, Card, EmptyState, FieldLabel, IconButton, RatingPicker, TextField, WideButton } from "../components.slint";
+import { SegChips } from "settings/common.slint";
+
+// Full-screen sleep journal: manual add, edit and delete of sleep records.
+export component SleepHistory inherits Rectangle {
+    background: Theme.paper;
+
+    VerticalLayout {
+        // ---- ink title bar -------------------------------------------------
+        Rectangle {
+            height: 68px;
+            background: Theme.masthead;
+
+            Text {
+                x: 18px;
+                y: 0;
+                width: parent.width - 18px - 70px;
+                height: 68px;
+                vertical-alignment: center;
+                text: "История сна";
+                color: Theme.masthead-ink;
+                font-family: Theme.display-font;
+                font-size: 24px * Theme.font-scale;
+                font-weight: 700;
+                letter-spacing: -0.4px;
+                overflow: elide;
+            }
+            IconButton {
+                x: parent.width - self.width - 8px;
+                y: 10px;
+                icon: 8;
+                a11y: "Закрыть историю сна";
+                clicked => { Actions.close-sleep-history(); }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            width: parent.width;
+            vertical-scrollbar-policy: always-on;
+
+            VerticalLayout {
+                alignment: start;
+                padding-left: Theme.page-pad;
+                padding-right: Theme.page-pad;
+                padding-top: 14px;
+                padding-bottom: 28px;
+                spacing: Theme.gap;
+
+                Text {
+                    text: AppState.sleep-history-summary;
+                    color: Theme.muted;
+                    font-size: 12.5px * Theme.font-scale;
+                    wrap: word-wrap;
+                    preferred-width: 0px;
+                }
+
+                if !AppState.sleep-history-form-open : WideButton {
+                    horizontal-stretch: 1;
+                    label: "Добавить запись сна";
+                    kind: 0;
+                    clicked => { Actions.sleep-history-new(); }
+                }
+
+                // ---- add / edit form ---------------------------------------
+                if AppState.sleep-history-form-open : Card {
+                    spacing: 8px;
+                    Text {
+                        text: AppState.sleep-form-title;
+                        color: Theme.ink;
+                        font-family: Theme.display-font;
+                        font-size: Theme.text-lg;
+                        font-weight: 700;
+                    }
+                    FieldLabel { text: "Дата (день пробуждения), ГГГГ-ММ-ДД"; }
+                    TextField {
+                        text <=> AppState.sleep-form-date;
+                        placeholder: "2026-12-29";
+                        a11y: "Дата записи сна в формате ГГГГ-ММ-ДД";
+                    }
+                    FieldLabel { text: "Тип сна"; }
+                    SegChips {
+                        options: ["Ночной сон", "Дневной сон"];
+                        current: AppState.sleep-form-kind;
+                        picked(index) => { Actions.set-sleep-form-kind(index); }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            FieldLabel { text: "Отбой (ЧЧ:ММ)"; }
+                            TextField {
+                                text <=> AppState.sleep-form-bedtime;
+                                placeholder: "23:00";
+                                a11y: "Время отхода ко сну";
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            FieldLabel { text: "Подъём (ЧЧ:ММ)"; }
+                            TextField {
+                                text <=> AppState.sleep-form-wake;
+                                placeholder: "07:00";
+                                a11y: "Время пробуждения";
+                            }
+                        }
+                    }
+                    if AppState.sleep-show-quality : VerticalLayout {
+                        spacing: 6px;
+                        FieldLabel { text: "Качество сна"; }
+                        RatingPicker {
+                            value: AppState.sleep-form-quality;
+                            picked(value) => { Actions.set-sleep-form-quality(value); }
+                        }
+                    }
+                    Text {
+                        text: AppState.sleep-form-hint;
+                        color: Theme.muted;
+                        font-size: 11.5px * Theme.font-scale;
+                        wrap: word-wrap;
+                        preferred-width: 0px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        WideButton {
+                            horizontal-stretch: 1;
+                            label: "Сохранить";
+                            clicked => { Actions.sleep-history-save(); }
+                        }
+                        WideButton {
+                            horizontal-stretch: 1;
+                            label: "Отмена";
+                            kind: 1;
+                            clicked => { Actions.sleep-history-cancel(); }
+                        }
+                    }
+                }
+
+                // ---- records -------------------------------------------------
+                if AppState.sleep-history-rows.length == 0 && !AppState.sleep-history-form-open : Card {
+                    EmptyState {
+                        title: "Записей сна пока нет";
+                        body: "Нажмите «Добавить запись сна» или запишите сон на главном экране — история появится здесь.";
+                    }
+                }
+
+                for row in AppState.sleep-history-rows : Rectangle {
+                    height: record-content.preferred-height + 20px;
+                    border-radius: Theme.radius;
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.line;
+
+                    record-content := VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 6px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+                            Text {
+                                text: row.date;
+                                color: Theme.ink;
+                                font-size: 14px * Theme.font-scale;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: row.kind-label;
+                                color: row.kind == 0 ? Theme.indigo : Theme.accent-strong;
+                                font-size: 12px * Theme.font-scale;
+                                font-weight: 700;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: row.duration;
+                                color: Theme.ink;
+                                font-size: 15px * Theme.font-scale;
+                                font-weight: 300;
+                            }
+                        }
+                        if row.window != "" || row.quality_label != "" : HorizontalLayout {
+                            spacing: 10px;
+                            Text {
+                                text: row.window;
+                                color: Theme.muted;
+                                font-size: 12px * Theme.font-scale;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            if row.quality_label != "" : Text {
+                                text: row.quality_label;
+                                color: Theme.muted;
+                                font-size: 12px * Theme.font-scale;
+                            }
+                        }
+                        if AppState.confirm-delete-sleep == row.id : Text {
+                            text: "Удалить эту запись сна? Действие можно отменить кнопкой «Отменить» внизу экрана.";
+                            color: Theme.danger;
+                            font-size: 12px * Theme.font-scale;
+                            wrap: word-wrap;
+                            preferred-width: 0px;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ActionButton {
+                                label: AppState.confirm-delete-sleep == row.id ? "Подтвердить удаление" : "Удалить";
+                                kind: AppState.confirm-delete-sleep == row.id ? 2 : 1;
+                                compact: true;
+                                clicked => { Actions.sleep-history-delete(row.id); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            ActionButton {
+                                label: "Изменить";
+                                kind: 1;
+                                compact: true;
+                                clicked => { Actions.sleep-history-edit(row.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

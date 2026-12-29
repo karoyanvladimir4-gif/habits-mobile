@@ -1,0 +1,257 @@
+import { Theme } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { Actions } from "../../actions.slint";
+import { Card, Chip, Divider, FieldLabel, TextField, WideButton } from "../../components.slint";
+import { CardHeading, CardHint, SectionReset, SectionTop, ToggleRow } from "common.slint";
+
+export component SleepSection inherits VerticalLayout {
+    property <[string]> day-names: ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+    spacing: 12px;
+
+    SectionTop {
+        title: "Сон";
+        hint: "Расписание, дневной сон, отображаемые параметры и история записей. Выключение учёта сна скрывает раздел, но не удаляет данные.";
+        pinned: AppState.settings-pin-sleep;
+        toggle-pin => { Actions.toggle-settings-pin("sleep"); }
+    }
+
+    // Master switch.
+    Card {
+        spacing: 6px;
+        ToggleRow {
+            title: "Учитывать сон";
+            hint: "Карточки сна на главном экране, напоминания и аналитика сна. История сохраняется при отключении.";
+            checked: AppState.feature-sleep;
+            toggled => { Actions.toggle-feature(0); }
+        }
+        if !AppState.feature-sleep : Text {
+            text: "Отслеживание сна выключено: связанные карточки, напоминания и показатели скрыты. Записи сохранены — включите переключатель, чтобы вернуть их.";
+            color: Theme.warning;
+            font-size: 12px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+    }
+
+    if AppState.feature-sleep : VerticalLayout {
+        spacing: 12px;
+
+        // ---- schedule -----------------------------------------------------
+        Card {
+            spacing: 8px;
+
+            CardHeading { text: "Расписание сна"; }
+            Text {
+                text: AppState.sleep-schedule-preview;
+                color: Theme.muted;
+                font-size: 12.5px * Theme.font-scale;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    FieldLabel { text: "Отбой в обычные дни"; }
+                    TextField {
+                        text <=> AppState.sleep-bedtime-setting;
+                        placeholder: "23:00";
+                        a11y: "Время отхода ко сну в обычные дни";
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    FieldLabel { text: "Подъём в обычные дни"; }
+                    TextField {
+                        text <=> AppState.sleep-wake-setting;
+                        placeholder: "07:00";
+                        a11y: "Время пробуждения в обычные дни";
+                    }
+                }
+            }
+
+            ToggleRow {
+                title: "Отдельное расписание на выходные";
+                hint: "Свои время отбоя и подъёма для выбранных дней недели.";
+                checked: AppState.sleep-separate-weekend;
+                toggled => { Actions.toggle-sleep-weekend(); }
+            }
+
+            if AppState.sleep-separate-weekend : VerticalLayout {
+                spacing: 8px;
+                FieldLabel { text: "Выходные дни"; }
+                FlexboxLayout {
+                    spacing: 6px;
+                    for day in 7 : Chip {
+                        label: root.day-names[day];
+                        selected: AppState.sleep-weekend-days[day];
+                        clicked => { Actions.toggle-sleep-weekend-day(day); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        FieldLabel { text: "Отбой в выходные"; }
+                        TextField {
+                            text <=> AppState.sleep-weekend-bedtime;
+                            placeholder: "23:30";
+                            a11y: "Время отхода ко сну в выходные";
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        FieldLabel { text: "Подъём в выходные"; }
+                        TextField {
+                            text <=> AppState.sleep-weekend-wake;
+                            placeholder: "09:00";
+                            a11y: "Время пробуждения в выходные";
+                        }
+                    }
+                }
+            }
+
+            FieldLabel { text: "Цель ночного сна, часов (0 — без цели)"; }
+            TextField {
+                text <=> AppState.settings-sleep-goal;
+                placeholder: "8";
+                input-kind: 2;
+                a11y: "Цель ночного сна в часах";
+            }
+
+            WideButton {
+                horizontal-stretch: 1;
+                label: "Сохранить расписание и цель";
+                clicked => { Actions.save-sleep-settings(); }
+            }
+            CardHint {
+                text: "Время указывается в 24-часовом формате ЧЧ:ММ; пустое поле отключает время. Цель сна используется в карточках, дневных целях и аналитике.";
+            }
+        }
+
+        // ---- naps ---------------------------------------------------------
+        Card {
+            spacing: 6px;
+
+            CardHeading { text: "Дневной сон"; }
+            ToggleRow {
+                title: "Отслеживать дневной сон";
+                hint: "Карточки дневного сна, кнопка «Дневной сон» и статистика. История сохраняется при отключении.";
+                checked: AppState.feature-naps;
+                toggled => { Actions.toggle-feature(1); }
+            }
+            ToggleRow {
+                title: "Несколько периодов сна за сутки";
+                hint: "Позволяет записывать несколько дневных снов за день. Выключено — новая запись заменяет первый дневной сон.";
+                checked: AppState.sleep-multiple-periods;
+                enabled: AppState.feature-naps;
+                toggled => { Actions.toggle-sleep-multiple(); }
+            }
+            FieldLabel { text: "Цель дневного сна, минут (0 — без цели)"; }
+            TextField {
+                text <=> AppState.sleep-nap-goal-text;
+                placeholder: "0";
+                input-kind: 1;
+                enabled: AppState.feature-naps;
+                a11y: "Цель дневного сна в минутах";
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: "Сохранить настройки сна";
+                kind: 1;
+                compact: true;
+                clicked => { Actions.save-sleep-settings(); }
+            }
+        }
+
+        // ---- visible parameters -------------------------------------------
+        Card {
+            spacing: 4px;
+
+            CardHeading { text: "Что показывать"; }
+            CardHint {
+                text: "Выключенный параметр исчезает из карточек, истории и аналитики. Сами записи не удаляются.";
+            }
+            ToggleRow {
+                title: "Качество сна (1–5)";
+                hint: "Оценка в карточке сна, при записи и в статистике.";
+                checked: AppState.sleep-show-quality;
+                toggled => { Actions.toggle-sleep-param(0); }
+            }
+            ToggleRow {
+                title: "Время отхода ко сну";
+                hint: "Время отбоя в карточках, истории и показатель регулярности отбоя.";
+                checked: AppState.sleep-show-bedtime;
+                toggled => { Actions.toggle-sleep-param(1); }
+            }
+            ToggleRow {
+                title: "Время пробуждения";
+                hint: "Время подъёма в карточках, истории и показатель регулярности пробуждения.";
+                checked: AppState.sleep-show-wake;
+                toggled => { Actions.toggle-sleep-param(2); }
+            }
+            ToggleRow {
+                title: "Стабильность режима";
+                hint: "Оценка стабильности отбоя и подъёма в карточке сна и аналитике.";
+                checked: AppState.sleep-show-consistency;
+                toggled => { Actions.toggle-sleep-param(3); }
+            }
+            ToggleRow {
+                title: "Недосып и запас сна за 7 дней";
+                hint: "Строка с разницей между сном и целью за неделю.";
+                checked: AppState.sleep-show-debt;
+                toggled => { Actions.toggle-sleep-param(4); }
+            }
+            ToggleRow {
+                title: "Цель сна";
+                hint: "Строка выполнения цели в карточке сна.";
+                checked: AppState.sleep-show-goal;
+                toggled => { Actions.toggle-sleep-param(5); }
+            }
+        }
+
+        // ---- reminders & history ------------------------------------------
+        Card {
+            spacing: 8px;
+
+            CardHeading { text: "Напоминания и история"; }
+            Text {
+                text: AppState.sleep-reminder-summary;
+                color: Theme.ink;
+                font-size: 13px * Theme.font-scale;
+                font-weight: 600;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+            CardHint {
+                text: "Время, дни недели и частоту напоминаний перед сном и о пробуждении можно изменить в разделе «Уведомления».";
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: "Настроить напоминания о сне";
+                kind: 1;
+                compact: true;
+                clicked => { Actions.open-notifications-category(); }
+            }
+            Divider {}
+            CardHeading { text: "История сна"; }
+            CardHint {
+                text: "Добавляйте сон вручную за любую дату, редактируйте и удаляйте записи за последние 60 дней. История хранится, даже если учёт сна выключен.";
+            }
+            WideButton {
+                horizontal-stretch: 1;
+                label: "Открыть историю сна";
+                kind: 0;
+                compact: true;
+                clicked => { Actions.open-sleep-history(); }
+            }
+        }
+    }
+
+    SectionReset { reset => { Actions.reset-settings-section("sleep"); } }
+}

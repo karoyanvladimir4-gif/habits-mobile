@@ -1,0 +1,147 @@
+import { ScrollView } from "std-widgets.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme.slint";
+import { SearchRow } from "../models.slint";
+import { AppState } from "../state.slint";
+import { Actions } from "../actions.slint";
+import { ActionButton, Card, SectionTitle, TextField } from "../components.slint";
+
+component ResultRow inherits Rectangle {
+    in property <SearchRow> data;
+    callback opened(int, string);
+    callback quick(int, string);
+
+    height: 60px;
+    border-radius: 12px;
+    background: touch.pressed ? Theme.surface-alt : transparent;
+
+    touch := TouchArea {
+        clicked => { root.opened(root.data.kind, root.data.reference); }
+        mouse-cursor: pointer;
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        cross-axis-alignment: center;
+
+        if root.data.quick-label != "" : ActionButton {
+            label: root.data.quick-label;
+            kind: 1;
+            compact: true;
+            clicked => { root.quick(root.data.kind, root.data.reference); }
+        }
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: root.data.title;
+                color: Theme.ink;
+                font-size: Theme.text-sm;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.data.subtitle;
+                color: Theme.muted;
+                font-size: Theme.text-xs;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            spacing: 1px;
+            alignment: center;
+            Text {
+                text: root.data.meta;
+                color: Theme.accent;
+                font-size: Theme.text-xs;
+                font-weight: 600;
+                horizontal-alignment: right;
+            }
+            if root.data.date-text != "" : Text {
+                text: root.data.date-text;
+                color: Theme.faint;
+                font-size: 10px * Theme.font-scale;
+                horizontal-alignment: right;
+            }
+        }
+    }
+}
+
+export component SearchPage inherits Rectangle {
+    background: Theme.paper;
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+        vertical-scrollbar-policy: always-on;
+
+        VerticalLayout {
+            alignment: start;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 24px;
+            spacing: 12px;
+
+            TextField {
+                text <=> AppState.search-query;
+                placeholder: I18n.k198;
+                on-paper: true;
+                input-kind: 3;
+                edited => { Actions.run-search(); }
+                accepted => { Actions.run-search(); }
+            }
+
+            Text {
+                text: AppState.search-summary;
+                color: Theme.muted;
+                font-size: Theme.text-xs;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+
+            if AppState.search-habits.length > 0 : Card {
+                spacing: 4px;
+                SectionTitle { text: I18n.k107; }
+                for row in AppState.search-habits : ResultRow {
+                    data: row;
+                    opened(kind, reference) => { Actions.open-search-result(kind, reference); }
+                    quick(kind, reference) => { Actions.quick-search-action(kind, reference); }
+                }
+            }
+
+            if AppState.search-journal.length > 0 : Card {
+                spacing: 4px;
+                SectionTitle { text: I18n.k199; }
+                for row in AppState.search-journal : ResultRow {
+                    data: row;
+                    opened(kind, reference) => { Actions.open-search-result(kind, reference); }
+                    quick(kind, reference) => { Actions.quick-search-action(kind, reference); }
+                }
+            }
+
+            if AppState.search-time.length > 0 : Card {
+                spacing: 4px;
+                SectionTitle { text: I18n.k200; }
+                for row in AppState.search-time : ResultRow {
+                    data: row;
+                    opened(kind, reference) => { Actions.open-search-result(kind, reference); }
+                    quick(kind, reference) => { Actions.quick-search-action(kind, reference); }
+                }
+            }
+
+            if AppState.search-sleep.length > 0 : Card {
+                spacing: 4px;
+                SectionTitle { text: I18n.k201; }
+                for row in AppState.search-sleep : ResultRow {
+                    data: row;
+                    opened(kind, reference) => { Actions.open-search-result(kind, reference); }
+                    quick(kind, reference) => { Actions.quick-search-action(kind, reference); }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,88 @@
+import { I18n } from "../../i18n.slint";
+import { Theme } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { Actions } from "../../actions.slint";
+import { ActionButton, Card, WideButton } from "../../components.slint";
+import { SectionTop } from "common.slint";
+
+export component HelpSection inherits VerticalLayout {
+    spacing: 12px;
+
+    SectionTop {
+        title: I18n.k266;
+        hint: I18n.k267;
+        pinned: AppState.settings-pin-help;
+        toggle-pin => { Actions.toggle-settings-pin("help"); }
+    }
+
+    Card {
+        spacing: 8px;
+        Text { text: I18n.k335; color: Theme.ink; font-size: 12px * Theme.font-scale; wrap: word-wrap; preferred-width: 0px; }
+        Text { text: I18n.k336; color: Theme.ink; font-size: 12px * Theme.font-scale; wrap: word-wrap; preferred-width: 0px; }
+        Text { text: I18n.k337; color: Theme.ink; font-size: 12px * Theme.font-scale; wrap: word-wrap; preferred-width: 0px; }
+        Text { text: I18n.k338; color: Theme.ink; font-size: 12px * Theme.font-scale; wrap: word-wrap; preferred-width: 0px; }
+        Text { text: I18n.k339; color: Theme.ink; font-size: 12px * Theme.font-scale; wrap: word-wrap; preferred-width: 0px; }
+
+        WideButton {
+            horizontal-stretch: 1;
+            label: I18n.k273;
+            kind: 1;
+            compact: true;
+            clicked => { Actions.replay-onboarding(); }
+        }
+    }
+
+    Card {
+        spacing: 8px;
+        Text {
+            text: "Сброс всех настроек";
+            color: Theme.ink;
+            font-size: 14px * Theme.font-scale;
+            font-weight: 700;
+        }
+        Text {
+            text: I18n.k276;
+            color: Theme.muted;
+            font-size: 12px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        if AppState.confirm-reset-settings : HorizontalLayout {
+            spacing: 6px;
+            cross-axis-alignment: center;
+            Text {
+                text: I18n.k274;
+                color: Theme.danger;
+                font-size: Theme.text-sm;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+            ActionButton {
+                label: I18n.k042;
+                kind: 2;
+                compact: true;
+                clicked => { Actions.confirm-reset-settings(); }
+            }
+            ActionButton {
+                label: I18n.k043;
+                kind: 1;
+                compact: true;
+                clicked => { Actions.cancel-reset-settings(); }
+            }
+        }
+        if !AppState.confirm-reset-settings : WideButton {
+            horizontal-stretch: 1;
+            label: I18n.k275;
+            kind: 1;
+            compact: true;
+            clicked => { Actions.request-reset-settings(); }
+        }
+        Text {
+            text: AppState.settings-version;
+            color: Theme.faint;
+            font-size: 11px * Theme.font-scale;
+        }
+    }
+}

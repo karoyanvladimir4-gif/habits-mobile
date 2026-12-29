@@ -1,0 +1,168 @@
+import { Theme } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { Actions } from "../../actions.slint";
+import { ActionButton, Card, Toggle, WideButton } from "../../components.slint";
+import { CardHeading, CardHint, SectionReset, SectionTop, SegChips, ToggleRow } from "common.slint";
+
+// One analytics block in the settings list: switch, reorder arrows and the
+// compact/detailed variant toggle.
+component AnalyticsBlockRow inherits Rectangle {
+    in property <int> block-id: 0;
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> checked: false;
+    in property <bool> compact: false;
+    in property <bool> available: true;
+    in property <int> position: 0;
+
+    height: content.preferred-height + 12px;
+    border-radius: Theme.radius-md;
+    background: Theme.surface-alt;
+
+    content := VerticalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 3px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Text {
+                text: root.label;
+                color: root.available ? Theme.ink : Theme.faint;
+                font-size: 13.5px * Theme.font-scale;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                preferred-width: 0px;
+            }
+            Toggle {
+                checked: root.checked;
+                enabled: root.available;
+                toggled => { Actions.toggle-analytics-block(root.block-id); }
+            }
+        }
+        Text {
+            text: root.available ? root.hint : "Недоступно: включите нужный раздел или параметр сна";
+            color: root.available ? Theme.muted : Theme.faint;
+            font-size: 11.5px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        if root.available : HorizontalLayout {
+            spacing: 6px;
+            cross-axis-alignment: center;
+            ActionButton {
+                label: "↑";
+                a11y: "Переместить блок выше";
+                kind: 1;
+                compact: true;
+                clicked => { Actions.move-analytics-block(root.position, root.position - 1); }
+            }
+            ActionButton {
+                label: "↓";
+                a11y: "Переместить блок ниже";
+                kind: 1;
+                compact: true;
+                clicked => { Actions.move-analytics-block(root.position, root.position + 1); }
+            }
+            ActionButton {
+                label: root.compact ? "Компактно" : "Подробно";
+                a11y: "Переключить компактный или подробный вид блока";
+                kind: root.compact ? 0 : 1;
+                compact: true;
+                clicked => { Actions.toggle-analytics-block-compact(root.block-id); }
+            }
+        }
+    }
+}
+
+export component AnalyticsSection inherits VerticalLayout {
+    spacing: 12px;
+
+    SectionTop {
+        title: "Аналитика и статистика";
+        hint: "Выберите показатели, которые нужны, их порядок и подробность. Аналитика учитывает только включённые функции: статистика сна, дневного сна, времени и дневника скрывается вместе с разделами.";
+        pinned: AppState.settings-pin-analytics;
+        toggle-pin => { Actions.toggle-settings-pin("analytics"); }
+    }
+
+    Card {
+        spacing: 8px;
+
+        CardHeading { text: "Период и обновление"; }
+        CardHint { text: "Период по умолчанию для раздела «Анализ»."; }
+        SegChips {
+            options: ["7 дней", "30 дней", "90 дней", "365 дней"];
+            current: AppState.insights-period == 7 ? 0 : (AppState.insights-period == 30 ? 1 : (AppState.insights-period == 90 ? 2 : 3));
+            picked(index) => {
+                Actions.set-insights-period(index == 0 ? 7 : (index == 1 ? 30 : (index == 2 ? 90 : 365)));
+            }
+        }
+        ToggleRow {
+            title: "Автоматически обновлять статистику";
+            hint: "Если выключить, «Анализ» покажет последний расчёт и кнопку «Обновить» — полезно для экономии батареи.";
+            checked: AppState.settings-auto-refresh;
+            toggled => { Actions.toggle-auto-refresh(); }
+        }
+        if AppState.feature-insights : WideButton {
+            horizontal-stretch: 1;
+            label: "Открыть раздел «Анализ»";
+            kind: 1;
+            compact: true;
+            clicked => { Actions.navigate(4); }
+        }
+    }
+
+    Card {
+        spacing: 6px;
+
+        CardHeading { text: "Блоки анализа"; }
+        CardHint {
+            text: "Включённые блоки показываются в «Анализе» в этом порядке. Скрытые блоки не занимают место и не считаются.";
+        }
+        if AppState.analytics-block-rows.length == 0 : CardHint { text: "Нет доступных блоков."; }
+        for row[idx] in AppState.analytics-block-rows : AnalyticsBlockRow {
+            block-id: row.id;
+            label: row.label;
+            hint: row.hint;
+            checked: row.visible;
+            compact: row.compact;
+            available: row.available;
+            position: idx;
+        }
+        WideButton {
+            horizontal-stretch: 1;
+            label: "Вернуть стандартный набор блоков";
+            kind: 1;
+            compact: true;
+            clicked => { Actions.reset-analytics-blocks(); }
+        }
+    }
+
+    Card {
+        spacing: 8px;
+        CardHeading { text: "Графики прогресса"; }
+        Text {
+            text: AppState.charts-title + " · " + AppState.charts-summary;
+            color: Theme.ink;
+            font-size: 13px * Theme.font-scale;
+            wrap: word-wrap;
+            preferred-width: 0px;
+        }
+        CardHint {
+            text: "52 показателя по привычкам, фокусу, сну, времени и дневнику. Выбор и количество графиков настраиваются прямо в «Анализе» — графики отключённых разделов там не предлагаются.";
+        }
+        if AppState.feature-insights : WideButton {
+            horizontal-stretch: 1;
+            label: "Настроить графики в «Анализе»";
+            kind: 1;
+            compact: true;
+            clicked => { Actions.navigate(4); }
+        }
+    }
+
+    SectionReset { reset => { Actions.reset-settings-section("analytics"); } }
+}
