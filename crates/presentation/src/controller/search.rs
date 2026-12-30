@@ -103,7 +103,11 @@ impl AppController {
             .habits
             .get_habit(habit_id)
             .map_or_else(|_| "Привычка".to_owned(), |habit| habit.name.to_string());
-        match self.services.habits.toggle_habit(habit_id, today) {
+        match self.services.habits.toggle_habit_with_offset(
+            habit_id,
+            today,
+            Some(self.habit_offset_minutes()),
+        ) {
             Ok(entry) => {
                 let message = if entry.as_ref().is_some_and(|entry| entry.completed) {
                     format!("{name}: отмечено на сегодня")

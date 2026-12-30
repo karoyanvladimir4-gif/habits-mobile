@@ -399,19 +399,32 @@ pub fn bytes_ru(bytes: u64) -> String {
     }
 }
 
+/// Formats an expectation without hiding fractional quota partials.
+#[must_use]
+pub fn expected_value(value: f64) -> String {
+    if !value.is_finite() {
+        return "—".to_owned();
+    }
+    if (value - value.round()).abs() < 1e-9 {
+        format!("{}", value.round() as i64)
+    } else {
+        format!("{value:.1}")
+    }
+}
+
 #[must_use]
 pub fn trend_ru(trend: Option<&Trend>) -> String {
     match trend {
         None => "мало данных для сравнения".to_owned(),
         Some(trend) => match trend.direction {
-            TrendDirection::Up => format!(
-                "рост на {:.0}%",
-                trend.change_percent.unwrap_or(0.0).abs() * 100.0
-            ),
-            TrendDirection::Down => format!(
-                "снижение на {:.0}%",
-                trend.change_percent.unwrap_or(0.0).abs() * 100.0
-            ),
+            TrendDirection::Up => match trend.change_percent {
+                Some(percent) => format!("рост на {:.0}%", percent.abs() * 100.0),
+                None => "рост без базы сравнения".to_owned(),
+            },
+            TrendDirection::Down => match trend.change_percent {
+                Some(percent) => format!("снижение на {:.0}%", percent.abs() * 100.0),
+                None => "снижение без базы сравнения".to_owned(),
+            },
             TrendDirection::Flat => "без заметных изменений".to_owned(),
         },
     }
@@ -894,6 +907,16 @@ mod tests {
         };
         assert_eq!(trend_ru(Some(&trend)), "рост на 25%");
         assert_eq!(trend_ru(None), "мало данных для сравнения");
+        let no_base = Trend {
+            direction: TrendDirection::Up,
+            current_average: 60.0,
+            previous_average: 0.0,
+            change: 60.0,
+            change_percent: None,
+        };
+        assert_eq!(trend_ru(Some(&no_base)), "рост без базы сравнения");
+        assert_eq!(expected_value(4.2857), "4.3");
+        assert_eq!(expected_value(4.0), "4");
     }
 
     #[test]

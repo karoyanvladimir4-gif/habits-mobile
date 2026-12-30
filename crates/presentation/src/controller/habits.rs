@@ -1833,6 +1833,16 @@ impl AppController {
             .habits
             .entries_for_habit(habit_id)
             .unwrap_or_default();
+        let versions = self
+            .services
+            .habits
+            .schedule_history(habit_id)
+            .unwrap_or_default();
+        let settings = self.state.borrow().settings.clone();
+        let global_pause = settings
+            .global_pause_from
+            .zip(settings.global_pause_until)
+            .filter(|(from, until)| from <= until);
         let today_entry = entries.iter().find(|entry| entry.date == today);
         let skipped_count = entries.iter().filter(|entry| entry.skipped).count();
         let (current, longest, unit) = overview
@@ -1902,7 +1912,8 @@ impl AppController {
                 habit.unit
             ));
         }
-        let paused = habit.paused_until.is_some_and(|until| until >= today);
+        let paused = habit.is_paused_on(today)
+            || global_pause.is_some_and(|(from, until)| from <= today && today <= until);
         let pause_text = if paused {
             habit.paused_until.map_or_else(String::new, |until| {
                 format!("На паузе до {}", format::long_date_ru(until))
@@ -1929,7 +1940,9 @@ impl AppController {
                     }
                     _ => "Сегодня: отмечено частично".to_owned(),
                 },
-                None if habit.is_due_on(today) => "Сегодня: ещё не отмечено".to_owned(),
+                None if habit.is_due_on_with(today, &versions, global_pause) => {
+                    "Сегодня: ещё не отмечено".to_owned()
+                }
                 None => "Сегодня: по графику не требуется".to_owned(),
             }
         };
@@ -1992,20 +2005,25 @@ impl AppController {
         let cells: Vec<HeatCell> = (0..84)
             .map(|offset| {
                 let date = start + Days::new(offset);
+                let due = date >= created && habit.is_due_on_with(date, &versions, global_pause);
                 let level = if date > today {
                     0
                 } else if let Some(entry) = entries.iter().find(|entry| entry.date == date) {
-                    if entry.completed {
-                        3
-                    } else if entry.skipped {
+                    if entry.skipped {
                         4
+                    } else if entry.completed {
+                        3
+                    } else if !due {
+                        0
                     } else if entry.amount > 0.0 {
                         2
                     } else {
                         1
                     }
+                } else if habit.negative && due && date < today {
+                    3
                 } else {
-                    i32::from(date >= created && habit.is_active_on(date) && habit.is_due_on(date))
+                    i32::from(due)
                 };
                 HeatCell { level }
             })
@@ -2126,7 +2144,14 @@ impl AppController {
         } else {
             self.services
                 .habits
-                .log_habit(habit_id, today, None, "")
+                .log_habit_detailed(
+                    habit_id,
+                    today,
+                    None,
+                    "",
+                    None,
+                    Some(self.habit_offset_minutes()),
+                )
                 .map(|_| ())
         };
         match result {
@@ -2159,7 +2184,14 @@ impl AppController {
         } else {
             self.services
                 .habits
-                .log_habit(habit_id, yesterday, None, "")
+                .log_habit_detailed(
+                    habit_id,
+                    yesterday,
+                    None,
+                    "",
+                    None,
+                    Some(self.habit_offset_minutes()),
+                )
                 .map(|_| ())
         };
         match result {
@@ -2351,7 +2383,14 @@ impl AppController {
         } else {
             self.services
                 .habits
-                .log_habit(habit_id, date, None, "")
+                .log_habit_detailed(
+                    habit_id,
+                    date,
+                    None,
+                    "",
+                    None,
+                    Some(self.habit_offset_minutes()),
+                )
                 .map(|_| ())
         };
         match result {

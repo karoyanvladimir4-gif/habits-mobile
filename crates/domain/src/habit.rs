@@ -116,6 +116,12 @@ impl HabitSchedule {
         }
     }
 
+    /// Flexible quotas are fulfilled over a week/month, not on fixed weekdays.
+    #[must_use]
+    pub const fn is_flexible(&self) -> bool {
+        matches!(self, Self::TimesPerWeek { .. } | Self::TimesPerMonth { .. })
+    }
+
     /// Whether the habit is expected on this date.
     ///
     /// A [`HabitSchedule::TimesPerWeek`] quota is flexible, so every day is
@@ -144,12 +150,44 @@ impl HabitSchedule {
         }
     }
 
-    /// Fractional number of expected completions in an inclusive range.
+    /// Number of expected completions in an inclusive range.
+    ///
+    /// Quotas are counted per calendar week (Monday-based) / per calendar
+    /// month: a full week contributes `times`, a partial week contributes at
+    /// most one completion per available day. No average-month approximation
+    /// is used, so February with a 31/month quota expects 28, not 28.52.
     #[must_use]
     pub fn expected_completions(&self, range: DateRange) -> f64 {
         match self {
-            Self::TimesPerWeek { times } => range.days() as f64 / 7.0 * f64::from(*times),
-            Self::TimesPerMonth { times } => range.days() as f64 / 30.4375 * f64::from(*times),
+            Self::TimesPerWeek { times } => {
+                let mut buckets: BTreeMap<NaiveDate, u32> = BTreeMap::new();
+                for date in range.iter_dates() {
+                    let days_from_monday = date.weekday().num_days_from_monday();
+                    let week_start = date - chrono::Days::new(u64::from(days_from_monday));
+                    *buckets.entry(week_start).or_insert(0) += 1;
+                }
+                buckets
+                    .values()
+                    .map(|days| {
+                        let expected = f64::from(*times) * f64::from(*days) / 7.0;
+                        expected.min(f64::from(*days)).min(f64::from(*times))
+                    })
+                    .sum()
+            }
+            Self::TimesPerMonth { times } => {
+                let mut buckets: BTreeMap<(i32, u32), u32> = BTreeMap::new();
+                for date in range.iter_dates() {
+                    *buckets.entry((date.year(), date.month())).or_insert(0) += 1;
+                }
+                buckets
+                    .iter()
+                    .map(|((year, month), days)| {
+                        let month_days = days_in_month(*year, *month);
+                        let expected = f64::from(*times) * f64::from(*days) / f64::from(month_days);
+                        expected.min(f64::from(*days)).min(f64::from(*times))
+                    })
+                    .sum()
+            }
             _ => range
                 .iter_dates()
                 .filter(|date| self.is_due_on(*date))
@@ -170,6 +208,19 @@ impl HabitSchedule {
             Self::NthWeekdayOfMonth { .. } => "nth_weekday",
         }
     }
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    let first = NaiveDate::from_ymd_opt(year, month, 1);
+    let next = if month == 12 {
+        NaiveDate::from_ymd_opt(year + 1, 1, 1)
+    } else {
+        NaiveDate::from_ymd_opt(year, month + 1, 1)
+    };
+    first
+        .zip(next)
+        .and_then(|(first, next)| (next - first).num_days().try_into().ok())
+        .unwrap_or(30)
 }
 
 /// One exercise / set inside a habit (e.g. "Отжимания 3×12").
@@ -316,6 +367,10 @@ pub struct Habit {
     /// Pinned habits are shown first in lists; purely a user preference.
     #[serde(default)]
     pub pinned: bool,
+    /// First day of the pause (inclusive). Together with `paused_until` this
+    /// keeps pauses from rewriting earlier history.
+    #[serde(default)]
+    pub paused_from: Option<NaiveDate>,
     /// The habit is paused through this date (inclusive) — vacation / break.
     #[serde(default)]
     pub paused_until: Option<NaiveDate>,
@@ -401,6 +456,7 @@ impl Habit {
             icon: 0,
             reminder: None,
             pinned: false,
+            paused_from: None,
             paused_until: None,
             goal_total: None,
             challenge_days: None,
@@ -432,13 +488,81 @@ impl Habit {
     }
 
     /// Pause until a date (inclusive). `None` lifts the pause.
+    ///
+    /// When the start date was not supplied explicitly, it defaults to the
+    /// habit's current update/create date instead of rewinding all history.
     pub fn set_paused_until(&mut self, until: Option<NaiveDate>) {
-        self.paused_until = until;
+        if let Some(until) = until {
+            let fallback = self.updated_at.date_naive().min(until);
+            let from = self.paused_from.unwrap_or(fallback).min(until);
+            self.paused_from = Some(from);
+            self.paused_until = Some(until);
+        } else {
+            self.paused_from = None;
+            self.paused_until = None;
+        }
+    }
+
+    /// Sets an explicit pause interval `[from, until]`. Any `None` lifts it.
+    pub fn set_pause_range(&mut self, from: Option<NaiveDate>, until: Option<NaiveDate>) {
+        if let (Some(from), Some(until)) = (from, until) {
+            self.paused_from = Some(from.min(until));
+            self.paused_until = Some(until);
+        } else {
+            self.paused_from = None;
+            self.paused_until = None;
+        }
     }
 
     #[must_use]
     pub fn is_paused_on(&self, date: NaiveDate) -> bool {
-        self.paused_until.is_some_and(|until| date <= until)
+        let Some(until) = self.paused_until else {
+            return false;
+        };
+        let from = self.paused_from.unwrap_or(until);
+        from <= date && date <= until
+    }
+
+    /// Schedule that was in force on `date`, using stored versions when
+    /// available and falling back to the current schedule for legacy data.
+    #[must_use]
+    pub fn schedule_on<'a>(
+        &'a self,
+        date: NaiveDate,
+        versions: &'a [HabitScheduleVersion],
+    ) -> &'a HabitSchedule {
+        versions
+            .iter()
+            .rev()
+            .find(|version| {
+                version.valid_from <= date && version.valid_to.is_none_or(|end| date <= end)
+            })
+            .map_or(&self.schedule, |version| &version.schedule)
+    }
+
+    /// Active + inside planning dates + not paused for the habit, ignoring
+    /// the schedule day rule. Flexible quotas use this to know eligible days.
+    #[must_use]
+    pub fn is_planned_on(&self, date: NaiveDate) -> bool {
+        self.is_active_on(date) && self.end_date.is_none_or(|end| date <= end)
+    }
+
+    /// Full lifecycle-aware due check: creation/archive, start/end, both the
+    /// habit pause and an optional global pause, and the historical schedule.
+    #[must_use]
+    pub fn is_due_on_with(
+        &self,
+        date: NaiveDate,
+        versions: &[HabitScheduleVersion],
+        global_pause: Option<(NaiveDate, NaiveDate)>,
+    ) -> bool {
+        if !self.is_planned_on(date) || self.is_paused_on(date) {
+            return false;
+        }
+        if global_pause.is_some_and(|(from, until)| from <= date && date <= until) {
+            return false;
+        }
+        self.schedule_on(date, versions).is_due_on(date)
     }
 
     /// Sets the optional long-term goal and challenge with validation.
@@ -460,7 +584,19 @@ impl Habit {
                 "испытание должно длиться от 1 до 3650 дней".into(),
             ));
         }
-        self.paused_until = paused_until;
+        if self.paused_until != paused_until {
+            if let Some(until) = paused_until {
+                let from = self
+                    .paused_from
+                    .unwrap_or_else(|| self.created_at.date_naive().min(until))
+                    .min(until);
+                self.paused_from = Some(from);
+                self.paused_until = Some(until);
+            } else {
+                self.paused_from = None;
+                self.paused_until = None;
+            }
+        }
         self.goal_total = goal_total;
         self.challenge_days = challenge_days;
         Ok(())
@@ -779,6 +915,28 @@ impl Habit {
         streak::calculate(self, completed_dates, skipped_dates, today, week_start)
     }
 
+    /// Streak with an explicit due-day function (lifecycle, versions, global pause).
+    #[must_use]
+    pub fn streak_with_due(
+        &self,
+        completed_dates: &BTreeSet<NaiveDate>,
+        relapsed_dates: &BTreeSet<NaiveDate>,
+        skipped_dates: &BTreeSet<NaiveDate>,
+        today: NaiveDate,
+        week_start: DayOfWeek,
+        due_on: &dyn Fn(NaiveDate) -> bool,
+    ) -> StreakSummary {
+        streak::calculate_with_due(
+            self,
+            completed_dates,
+            relapsed_dates,
+            skipped_dates,
+            today,
+            week_start,
+            due_on,
+        )
+    }
+
     /// Streak that also knows lapse dates for habits to give up.
     #[must_use]
     pub fn streak_with_lapses(
@@ -1023,6 +1181,13 @@ mod tests {
             (HabitSchedule::TimesPerWeek { times: 3 }.expected_completions(range) - 6.0).abs()
                 < 1e-9
         );
+        // A partial week is prorated; a full 10-day span = 10/7 * 3.
+        let ten_days = DateRange::new(date(2026, 2, 2), date(2026, 2, 11)).unwrap();
+        assert!(
+            (HabitSchedule::TimesPerWeek { times: 3 }.expected_completions(ten_days) - 30.0 / 7.0)
+                .abs()
+                < 1e-9
+        );
     }
 
     #[test]
@@ -1161,8 +1326,25 @@ mod tests {
         assert_eq!(schedule.kind(), "times_per_month");
         assert!(schedule.is_due_on(date(2026, 2, 3)));
         let range = DateRange::new(date(2026, 2, 1), date(2026, 2, 28)).unwrap();
-        // 4 per month over 28 days ≈ 3.68 expected completions.
-        assert!((schedule.expected_completions(range) - 4.0 * 28.0 / 30.4375).abs() < 1e-6);
+        // 4 per month over a full February = 4 expected completions.
+        assert!((schedule.expected_completions(range) - 4.0).abs() < 1e-6);
+        let full = DateRange::new(date(2026, 1, 1), date(2026, 1, 31)).unwrap();
+        assert!(
+            (HabitSchedule::times_per_month(31)
+                .unwrap()
+                .expected_completions(full)
+                - 31.0)
+                .abs()
+                < 1e-9
+        );
+        assert!(
+            (HabitSchedule::times_per_month(31)
+                .unwrap()
+                .expected_completions(range)
+                - 28.0)
+                .abs()
+                < 1e-9
+        );
         assert!(HabitSchedule::times_per_month(0).is_err());
         assert!(HabitSchedule::times_per_month(32).is_err());
         let json = serde_json::to_string(&schedule).unwrap();
@@ -1240,6 +1422,61 @@ mod tests {
                 .is_err()
         );
         assert_eq!(habit, before);
+    }
+
+    #[test]
+    fn pause_range_does_not_rewrite_history_and_global_pause_is_respected() {
+        let created = Utc.with_ymd_and_hms(2026, 2, 1, 12, 0, 0).unwrap();
+        let mut habit = Habit::new(
+            HabitName::new("Чтение").unwrap(),
+            HabitSchedule::Daily,
+            TargetAmount::one(),
+            created,
+        )
+        .unwrap();
+        habit.set_pause_range(Some(date(2026, 2, 10)), Some(date(2026, 2, 20)));
+        assert!(!habit.is_paused_on(date(2026, 2, 9)));
+        assert!(habit.is_paused_on(date(2026, 2, 10)));
+        assert!(habit.is_paused_on(date(2026, 2, 20)));
+        assert!(!habit.is_paused_on(date(2026, 2, 21)));
+        assert!(habit.is_due_on_with(date(2026, 2, 9), &[], None));
+        assert!(!habit.is_due_on_with(date(2026, 2, 15), &[], None));
+        assert!(!habit.is_due_on_with(
+            date(2026, 2, 9),
+            &[],
+            Some((date(2026, 2, 5), date(2026, 2, 9)))
+        ));
+        assert!(habit.is_due_on_with(date(2026, 2, 21), &[], None));
+        habit.set_pause_range(None, None);
+        assert!(!habit.is_paused_on(date(2026, 2, 15)));
+    }
+
+    #[test]
+    fn schedule_versions_select_the_schedule_in_force_on_a_date() {
+        let created = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
+        let mut habit = Habit::new(
+            HabitName::new("Бег").unwrap(),
+            HabitSchedule::weekdays([DayOfWeek::Monday]).unwrap(),
+            TargetAmount::one(),
+            created,
+        )
+        .unwrap();
+        let versions = vec![
+            HabitScheduleVersion {
+                schedule: HabitSchedule::Daily,
+                valid_from: date(2026, 1, 1),
+                valid_to: Some(date(2026, 1, 31)),
+            },
+            HabitScheduleVersion {
+                schedule: HabitSchedule::weekdays([DayOfWeek::Monday]).unwrap(),
+                valid_from: date(2026, 2, 1),
+                valid_to: None,
+            },
+        ];
+        assert!(habit.is_due_on_with(date(2026, 1, 6), &versions, None));
+        assert!(!habit.is_due_on_with(date(2026, 2, 3), &versions, None));
+        assert!(habit.is_due_on_with(date(2026, 2, 2), &versions, None));
+        habit.set_schedule(HabitSchedule::Daily).unwrap();
     }
 
     #[test]

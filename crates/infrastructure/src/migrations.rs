@@ -58,9 +58,14 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "planning, wellbeing context and versioned schedules",
         sql: include_str!("../migrations/0008_wellbeing_and_planning.sql"),
     },
+    Migration {
+        version: 9,
+        name: "explicit pause start dates",
+        sql: include_str!("../migrations/0009_pause_ranges.sql"),
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: i64 = 8;
+pub const LATEST_SCHEMA_VERSION: i64 = 9;
 
 pub fn migrate(conn: &mut Connection) -> Result<i64, RepositoryError> {
     migrate_to(conn, LATEST_SCHEMA_VERSION)
@@ -476,6 +481,28 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn v9_backfills_pause_start_for_legacy_paused_habits() {
+        let mut conn = memory();
+        migrate_to(&mut conn, 8).unwrap();
+        conn.execute(
+            "INSERT INTO habits (id, name, schedule_json, target, created_at, paused_until, updated_at)
+             VALUES ('h1', 'Test', '{\"type\":\"daily\"}', 1.0, '2026-01-01T00:00:00Z',
+                     '2026-02-10', '2026-02-05T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        migrate_to(&mut conn, 9).unwrap();
+        let paused_from: Option<String> = conn
+            .query_row(
+                "SELECT paused_from FROM habits WHERE id = 'h1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(paused_from.as_deref(), Some("2026-02-05"));
     }
 
     #[test]

@@ -93,7 +93,7 @@ pub enum EffectivenessBand {
 impl EffectivenessBand {
     #[must_use]
     pub fn from_value(value: f64) -> Self {
-        if value < -0.5 {
+        if !value.is_finite() || value < -0.5 {
             Self::Low
         } else if value < 0.2 {
             Self::BelowNorm
@@ -135,7 +135,8 @@ pub fn time_component(
     Some(value.clamp(-1.0, 1.0))
 }
 
-/// Sleep: `+1` at the goal, `-1` for zero sleep, clamped for oversleep.
+/// Sleep: `+1` at the goal, `-1` for zero sleep and symmetric penalty for
+/// oversleeping (1.5× goal is neutral, 2× goal and above is `-1`).
 #[must_use]
 pub fn sleep_component(minutes: Option<u32>, goal_minutes: u32) -> Option<f64> {
     let minutes = minutes?;
@@ -144,7 +145,12 @@ pub fn sleep_component(minutes: Option<u32>, goal_minutes: u32) -> Option<f64> {
     }
     #[allow(clippy::cast_precision_loss)]
     let ratio = f64::from(minutes) / f64::from(goal_minutes);
-    Some((2.0 * ratio - 1.0).clamp(-1.0, 1.0))
+    let value = if ratio <= 1.0 {
+        2.0 * ratio - 1.0
+    } else {
+        1.0 - 2.0 * (ratio - 1.0)
+    };
+    Some(value.clamp(-1.0, 1.0))
 }
 
 /// Diary: average of the page written (`+1`), mood and energy (`-1..=1`).
@@ -358,7 +364,9 @@ mod tests {
         assert!(approx(sleep_component(Some(480), 480).unwrap(), 1.0));
         assert!(approx(sleep_component(Some(240), 480).unwrap(), 0.0));
         assert!(approx(sleep_component(Some(120), 480).unwrap(), -0.5));
-        assert!(approx(sleep_component(Some(720), 480).unwrap(), 1.0));
+        assert!(approx(sleep_component(Some(720), 480).unwrap(), 0.0));
+        assert!(approx(sleep_component(Some(960), 480).unwrap(), -1.0));
+        assert!(approx(sleep_component(Some(1440), 480).unwrap(), -1.0));
         assert!(approx(sleep_component(Some(0), 480).unwrap(), -1.0));
 
         assert!(diary_component(false, None, None).is_none());
@@ -396,5 +404,13 @@ mod tests {
             EffectivenessBand::Ideal
         );
         assert_eq!(EffectivenessBand::from_value(1.0), EffectivenessBand::Ideal);
+        assert_eq!(
+            EffectivenessBand::from_value(f64::NAN),
+            EffectivenessBand::Low
+        );
+        assert_eq!(
+            EffectivenessBand::from_value(f64::INFINITY),
+            EffectivenessBand::Low
+        );
     }
 }

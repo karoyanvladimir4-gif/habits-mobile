@@ -1,9 +1,10 @@
 //! Explainable daily productivity score (0..=100).
 //!
-//! The score is a weighted average of the components that actually have data:
-//! habit completion, useful-vs-wasted time and sleep adequacy. Missing
-//! components do not drag the score down; the remaining weights are
-//! re-normalised instead.
+//! The score is a weighted average of the components that actually have
+//! enough data: habit completion, useful-vs-wasted time and sleep adequacy.
+//! Missing or too-small components are reported as `None` and the remaining
+//! weights are re-normalised; a single minute of tracking never masquerades as
+//! a perfect day.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +16,8 @@ pub struct ProductivityInputs {
     pub useful_minutes: u32,
     pub neutral_minutes: u32,
     pub wasted_minutes: u32,
-    /// `None` when no sleep record exists for the day.
+    /// `None` when no sleep record exists for the day. Callers pass actual
+    /// sleep minutes (time in bed minus latency/awakenings).
     pub sleep_minutes: Option<u32>,
 }
 
@@ -39,17 +41,38 @@ impl Default for ProductivityWeights {
 impl ProductivityWeights {
     #[must_use]
     pub fn normalised(self) -> Self {
-        let sum = (self.habits + self.time + self.sleep).max(f64::EPSILON);
+        let clean = |value: f64| {
+            if value.is_finite() && value > 0.0 {
+                value
+            } else {
+                0.0
+            }
+        };
+        let habits = clean(self.habits);
+        let time = clean(self.time);
+        let sleep = clean(self.sleep);
+        let sum = habits + time + sleep;
+        if !sum.is_finite() || sum <= f64::EPSILON {
+            return Self {
+                habits: 0.0,
+                time: 0.0,
+                sleep: 0.0,
+            };
+        }
         Self {
-            habits: self.habits / sum,
-            time: self.time / sum,
-            sleep: self.sleep / sum,
+            habits: habits / sum,
+            time: time / sum,
+            sleep: sleep / sum,
         }
     }
 }
 
 /// Start of the "norm" band on the 0..=100 scale (the scale tick).
 pub const PRODUCTIVITY_NORM: f64 = 60.0;
+
+/// Minimum tracked time before the time share is considered meaningful.
+/// Below this threshold the time component is `None`, not a misleading 100%.
+pub const MIN_TRACKED_MINUTES_FOR_SCORE: u32 = 15;
 
 /// Qualitative band of an average productivity score (0..=100).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,7 +92,7 @@ pub enum ProductivityBand {
 impl ProductivityBand {
     #[must_use]
     pub fn from_value(value: f64) -> Self {
-        if value.is_nan() || value < 40.0 {
+        if !value.is_finite() || value < 40.0 {
             Self::Low
         } else if value < 60.0 {
             Self::BelowNorm
@@ -103,9 +126,11 @@ impl ProductivityScore {
 
 const OPTIMAL_SLEEP_MIN: f64 = 7.0 * 60.0;
 const OPTIMAL_SLEEP_MAX: f64 = 9.0 * 60.0;
+/// Falloff after 9h lasts 3 hours: 12h of sleep scores 0.
+const OVERSLEEP_FALLOFF_MINUTES: f64 = 3.0 * 60.0;
 
 /// Sleep adequacy in `0..=100`: full score inside the 7-9 hour window and a
-/// linear falloff outside of it.
+/// linear falloff outside of it. At 12 hours of sleep the component reaches 0.
 #[must_use]
 pub fn sleep_component(minutes: u32) -> f64 {
     let minutes = f64::from(minutes);
@@ -115,7 +140,7 @@ pub fn sleep_component(minutes: u32) -> f64 {
     if minutes < OPTIMAL_SLEEP_MIN {
         return (minutes / OPTIMAL_SLEEP_MIN * 100.0).clamp(0.0, 100.0);
     }
-    (100.0 - (minutes - OPTIMAL_SLEEP_MAX) / 3.0).clamp(0.0, 100.0)
+    (100.0 * (1.0 - (minutes - OPTIMAL_SLEEP_MAX) / OVERSLEEP_FALLOFF_MINUTES)).clamp(0.0, 100.0)
 }
 
 #[must_use]
@@ -132,8 +157,11 @@ pub fn productivity_score(
         None
     };
 
-    let tracked = inputs.useful_minutes + inputs.neutral_minutes + inputs.wasted_minutes;
-    let time_component = if tracked > 0 {
+    let tracked = inputs
+        .useful_minutes
+        .saturating_add(inputs.neutral_minutes)
+        .saturating_add(inputs.wasted_minutes);
+    let time_component = if tracked >= MIN_TRACKED_MINUTES_FOR_SCORE {
         #[allow(clippy::cast_precision_loss)]
         let score = (f64::from(inputs.useful_minutes) + 0.5 * f64::from(inputs.neutral_minutes))
             / f64::from(tracked)
@@ -159,7 +187,7 @@ pub fn productivity_score(
         }
     }
 
-    let total = if weight_sum > 0.0 {
+    let total = if weight_sum > 0.0 && weighted_sum.is_finite() {
         (weighted_sum / weight_sum).clamp(0.0, 100.0)
     } else {
         0.0
@@ -221,11 +249,32 @@ mod tests {
     }
 
     #[test]
-    fn sleep_score_prefers_seven_to_nine_hours() {
+    fn a_single_minute_of_time_is_not_a_perfect_day() {
+        let score = productivity_score(
+            ProductivityInputs {
+                useful_minutes: 1,
+                ..ProductivityInputs::default()
+            },
+            ProductivityWeights::default(),
+        );
+        assert!(score.time_component.is_none());
+        assert!(!score.has_data());
+        assert_eq!(score.total, 0.0);
+    }
+
+    #[test]
+    fn sleep_score_prefers_seven_to_nine_hours_and_penalises_twelve_hours() {
         assert!(approx(sleep_component(8 * 60), 100.0));
         assert!(approx(sleep_component(7 * 60), 100.0));
+        assert!(approx(sleep_component(9 * 60), 100.0));
+        assert!(approx(
+            sleep_component(10 * 60),
+            100.0 * (1.0 - 60.0 / 180.0)
+        ));
         assert!(sleep_component(5 * 60) < sleep_component(6 * 60));
         assert!(sleep_component(11 * 60) < sleep_component(9 * 60));
+        assert!(approx(sleep_component(12 * 60), 0.0));
+        assert!(approx(sleep_component(14 * 60), 0.0));
     }
 
     #[test]
@@ -254,6 +303,36 @@ mod tests {
     }
 
     #[test]
+    fn non_finite_weights_do_not_poison_the_score() {
+        let score = productivity_score(
+            ProductivityInputs {
+                due_habits: 1,
+                completed_habits: 1,
+                ..ProductivityInputs::default()
+            },
+            ProductivityWeights {
+                habits: 1.0,
+                time: f64::NAN,
+                sleep: f64::INFINITY,
+            },
+        );
+        assert!(approx(score.total, 100.0));
+        let zero = productivity_score(
+            ProductivityInputs {
+                due_habits: 1,
+                completed_habits: 1,
+                ..ProductivityInputs::default()
+            },
+            ProductivityWeights {
+                habits: 0.0,
+                time: 0.0,
+                sleep: 0.0,
+            },
+        );
+        assert_eq!(zero.total, 0.0);
+    }
+
+    #[test]
     fn bands_cover_the_whole_scale_without_gaps() {
         assert_eq!(ProductivityBand::from_value(0.0), ProductivityBand::Low);
         assert_eq!(ProductivityBand::from_value(39.99), ProductivityBand::Low);
@@ -273,6 +352,10 @@ mod tests {
         assert_eq!(ProductivityBand::from_value(100.0), ProductivityBand::Ideal);
         assert_eq!(
             ProductivityBand::from_value(f64::NAN),
+            ProductivityBand::Low
+        );
+        assert_eq!(
+            ProductivityBand::from_value(f64::INFINITY),
             ProductivityBand::Low
         );
         assert!((PRODUCTIVITY_NORM - 60.0).abs() < f64::EPSILON);

@@ -255,7 +255,11 @@ impl AppController {
             }
         };
         let selected = self.state.borrow().selected_day;
-        match self.services.habits.toggle_habit(habit_id, selected) {
+        match self.services.habits.toggle_habit_with_offset(
+            habit_id,
+            selected,
+            Some(self.habit_offset_minutes()),
+        ) {
             Ok(_) => {
                 self.state.borrow_mut().calendar_data = None;
                 self.refresh_calendar();

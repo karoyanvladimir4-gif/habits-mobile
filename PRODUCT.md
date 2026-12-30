@@ -78,13 +78,13 @@ permissions and never touches the network.
 
 - Product name: «Привычки» (Android launcher label), "Habits" in English,
   «Սովորություններ» in Armenian; desktop/preview title "Habits".
-- Brand mark (Dec 28 2026): a light stone archway with stairs leading up to a
-  burning brazier — a warm ember flame on cream stone against a soft grey studio
-  backdrop, inside a rounded-square tile with transparent corners. Source asset
-  `assets/habits-icon-256.png`, preview `docs/icon.png`; used as the Android
-  adaptive launcher icon (with `#C8CACF` background), the legacy launcher PNGs
-  and the onboarding emblem. Keep the supplied artwork; do not replace it with a
-  monogram.
+- Brand mark (Dec 30 2026): a cream stone archway with stairs leading up to a
+  burning brazier — a warm ember flame on pale stone against a dark charcoal
+  studio backdrop, inside a rounded-square tile with transparent corners. Source
+  asset `assets/habits-icon-256.png`, preview `docs/icon.png`; used as the
+  Android adaptive launcher icon (with `#2A2A2E` background), the legacy launcher
+  PNGs and the onboarding emblem. Keep the supplied artwork; do not replace it
+  with a monogram.
 - Tone: calm, respectful, honest, no gamified hype, no guilt, no ads.
 - Offline and privacy are part of the promise and must stay visible in copy.
 

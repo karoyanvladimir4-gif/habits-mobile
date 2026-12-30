@@ -83,6 +83,8 @@ impl TimeTrackingService {
             project,
             now,
         )?;
+        let existing = self.entries.list_between(DateRange::single(date))?;
+        validate_day_time(&existing, None, &entry)?;
         self.entries.upsert(&entry)?;
         Ok(entry)
     }
@@ -235,6 +237,8 @@ impl TimeTrackingService {
             .find(id)?
             .ok_or_else(|| AppError::NotFound(format!("time entry {id}")))?;
         entry.edit(date, category, activity, Minutes::new(minutes)?, note)?;
+        let existing = self.entries.list_between(DateRange::single(date))?;
+        validate_day_time(&existing, Some(id), &entry)?;
         self.entries.upsert(&entry)?;
         Ok(entry)
     }
@@ -250,6 +254,30 @@ impl TimeTrackingService {
     pub fn delete(&self, id: habits_domain::ids::TimeEntryId) -> AppResult<bool> {
         Ok(self.entries.delete(id)?)
     }
+}
+
+fn validate_day_time(
+    existing: &[TimeEntry],
+    replacing: Option<habits_domain::ids::TimeEntryId>,
+    candidate: &TimeEntry,
+) -> AppResult<()> {
+    let mut total = candidate.minutes.value();
+    for entry in existing.iter().filter(|entry| Some(entry.id) != replacing) {
+        if entry.date == candidate.date && entry.overlaps(candidate) {
+            return Err(AppError::invalid(
+                "Запись времени пересекается с уже учтённым интервалом.",
+            ));
+        }
+        if entry.date == candidate.date {
+            total = total.saturating_add(entry.minutes.value());
+        }
+    }
+    if total > Minutes::MAX {
+        return Err(AppError::invalid(
+            "Суммарно за день нельзя учесть больше 24 часов.",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -284,6 +312,54 @@ mod tests {
         assert_eq!(distribution.useful_minutes, 30);
         assert_eq!(distribution.wasted_minutes, 15);
         assert_eq!(distribution.total_minutes, 45);
+    }
+
+    #[test]
+    fn overlapping_and_over_24h_entries_are_rejected() {
+        let (service, _) = service();
+        let start = Utc.with_ymd_and_hms(2026, 2, 1, 8, 0, 0).unwrap();
+        let end = start + chrono::Duration::hours(4);
+        service
+            .log_time_detailed(
+                date(),
+                TimeCategory::Useful,
+                "Работа",
+                240,
+                "",
+                Some(start),
+                Some(end),
+                None,
+                "",
+                "",
+            )
+            .unwrap();
+        let overlap_start = start + chrono::Duration::hours(2);
+        let overlap_end = overlap_start + chrono::Duration::hours(1);
+        assert!(
+            service
+                .log_time_detailed(
+                    date(),
+                    TimeCategory::Useful,
+                    "Работа",
+                    60,
+                    "",
+                    Some(overlap_start),
+                    Some(overlap_end),
+                    None,
+                    "",
+                    "",
+                )
+                .is_err()
+        );
+        // Even without exact timestamps the daily total cannot exceed 24h.
+        service
+            .log_time(date(), TimeCategory::Useful, "Книга", 1200, "")
+            .unwrap();
+        assert!(
+            service
+                .log_time(date(), TimeCategory::Useful, "Книга", 60, "")
+                .is_err()
+        );
     }
 
     #[test]

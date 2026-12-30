@@ -18,9 +18,9 @@ component MiniBars inherits Rectangle {
         cross-axis-alignment: end;
         for bar in root.bars : Rectangle {
             horizontal-stretch: 1;
-            height: max(2px, 56px * min(100, max(0, bar.value)) / 100);
+            height: bar.missing ? 2px : max(2px, 56px * min(100, max(0, bar.value)) / 100);
             border-radius: 3px;
-            background: bar.color;
+            background: bar.missing ? transparent : bar.color;
         }
     }
 }
@@ -42,15 +42,15 @@ component BarStrip inherits HorizontalLayout {
             width: parent.width;
             height: parent.height;
             border-radius: 3px;
-            background: Theme.surface-alt;
+            background: bar.missing ? transparent : Theme.surface-alt;
         }
         Rectangle {
             x: 0;
             y: root.bar-height - self.height;
             width: parent.width;
-            height: max(3px, root.bar-height * min(100, max(0, bar.value)) / 100);
+            height: bar.missing ? 0px : max(3px, root.bar-height * min(100, max(0, bar.value)) / 100);
             border-radius: 3px;
-            background: bar.color;
+            background: bar.missing ? transparent : bar.color;
         }
     }
 }

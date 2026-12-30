@@ -74,6 +74,7 @@ impl AppRepositories {
             sleep: Arc::clone(&self.sleep),
             time_entries: Arc::clone(&self.time_entries),
             journal: Arc::clone(&self.journal),
+            settings: Some(Arc::clone(&self.settings)),
         }
     }
 }
@@ -85,6 +86,8 @@ pub struct ReadRepositories {
     pub sleep: Arc<dyn SleepRepository>,
     pub time_entries: Arc<dyn TimeEntryRepository>,
     pub journal: Arc<dyn JournalRepository>,
+    /// Optional settings source used for the global pause in projections.
+    pub settings: Option<Arc<dyn SettingsRepository>>,
 }
 
 impl ReadRepositories {
@@ -102,6 +105,13 @@ impl ReadRepositories {
             sleep,
             time_entries,
             journal,
+            settings: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_settings(mut self, settings: Arc<dyn SettingsRepository>) -> Self {
+        self.settings = Some(settings);
+        self
     }
 }

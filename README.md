@@ -1,6 +1,6 @@
 # Привычки для Android (Habits Mobile)
 
-[![Download APK](https://img.shields.io/badge/Download_APK-0.6.0-FF9A63?style=for-the-badge&logo=android&logoColor=white)](https://github.com/karoyanvladimir4-gif/habits-mobile/releases/latest/download/habits-mobile-arm64-v8a.apk)
+[![Download APK](https://img.shields.io/badge/Download_APK-0.7.0-FF9A63?style=for-the-badge&logo=android&logoColor=white)](https://github.com/karoyanvladimir4-gif/habits-mobile/releases/latest/download/habits-mobile-arm64-v8a.apk)
 [![Latest release](https://img.shields.io/github/v/release/karoyanvladimir4-gif/habits-mobile?style=for-the-badge&color=C0491F)](https://github.com/karoyanvladimir4-gif/habits-mobile/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2F7A58?style=for-the-badge)](LICENSE)
 
@@ -12,7 +12,7 @@
 
 ### Скачать
 
-**[APK 0.6.0 · 11,2 МБ · Android 8.0+ · ARM64](https://github.com/karoyanvladimir4-gif/habits-mobile/releases/latest/download/habits-mobile-arm64-v8a.apk)**
+**[APK 0.7.0 · 11,15 МБ · Android 8.0+ · ARM64](https://github.com/karoyanvladimir4-gif/habits-mobile/releases/latest/download/habits-mobile-arm64-v8a.apk)**
 
 Один файл — без Google Play, аккаунтов, рекламы и интернета. Разрешения `INTERNET` нет;
 локальные разрешения нужны только для уведомлений, будильников, виджетов, вибрации и
@@ -49,6 +49,9 @@ local SQLite database (schema v8) with encrypted backups and export. See the
   с огромным запасом; `target/` — временные артефакты сборки, которые удаляются
   `cargo clean`).
 
+> **Обновление 0.7.0 — сквозной аудит аналитики и схема БД v9 (30 декабря 2026).**
+> Исправлены жизненный цикл привычек (создание, `start_date`/`end_date`, архив, паузы с `paused_from`, глобальная пауза, версии расписаний), квоты `TimesPerWeek`/`TimesPerMonth`, пропуски, негативные привычки и `min_amount`, серии и достижения. Сон теперь считается по фактическому времени, с группировкой слотов за дату, честным долгом только по записанным ночам и единой формулой стабильности. Продуктивность, корреляции (порог 14 пар, без автокорреляции сна), тренды, графики с пропусками `None` vs `0`, CSV/HTML/Markdown-отчёты, таймзона отметок и напоминания приведены к единым инвариантам. Добавлена миграция v9 (`paused_from`), исправлены пересечения и суточный лимит трекинга времени. Тестов: **398**; `cargo clippy --workspace --all-targets -- -D warnings` чистый.
+>
 > **Обновление 0.6.0 — нативный Android-слой (Java + JNI) без INTERNET (30 декабря 2026).**
 > Добавлен тонкий Android-слой (`crates/presentation/android/java/com/habits/mobile/`):
 > **POST_NOTIFICATIONS**, расписание **AlarmManager** на 14 дней, `ReminderReceiver`
@@ -208,7 +211,7 @@ local SQLite database (schema v8) with encrypted backups and export. See the
 
 | Файл | ABI | Размер | Для каких устройств |
 |---|---|---|---|
-| `dist/habits-mobile-arm64-v8a.apk` (0.4.0, versionCode 4) | arm64-v8a | 11,00 МБ | все 64-битные Android-телефоны (включая бюджетные и Android Go) |
+| `dist/habits-mobile-arm64-v8a.apk` (0.7.0, versionCode 7) | arm64-v8a | 11,15 МБ | все 64-битные Android-телефоны (включая бюджетные и Android Go) |
 
 Требования: **Android 8.0 (API 26) и новее**, процессор **ARM64 (arm64-v8a)**.
 API 26 — официальный минимум Android-бэкенда Slint. ARM64 поддерживают практически
@@ -502,7 +505,7 @@ Python-кода.
 
 | Объект | Размер |
 |---|---|
-| `dist/habits-mobile-arm64-v8a.apk` (0.4.0, versionCode 4) | **11,00 МБ** (11 531 836 байт), 20 файлов внутри |
+| `dist/habits-mobile-arm64-v8a.apk` (0.7.0, versionCode 7) | **11,15 МБ** (11 696 393 байта), 20 файлов внутри |
 | - `lib/arm64-v8a/libhabits_mobile.so` | ≈ 21,7 МБ в распакованном виде → сжат в APK (deflate) |
 | — `classes.dex` (обвязка ввода Slint) | 2,0 КБ → 1,0 КБ |
 | — манифест, ресурсы, 10 иконок (5 обычных + 5 adaptive), XML и подпись | ≈ 0,6 МБ |
@@ -512,10 +515,10 @@ Python-кода.
 | Инструменты сборки `C:\AndroidDev` (JDK 17 + Android SDK 36 + NDK r30, вне проекта) | 2 780 МБ |
 | Итого проект `habits_mobile` | **13,24 МБ — меньше 0,3 % лимита 5 ГБ** |
 
-SHA-256 финального APK (0.4.0): `437C70A68FCA7AA75D525AF95EB94E1FB41F19201B7EBB4E768CA07F99F29D97`.
-Предыдущая сборка 0.3.0: `2425CA2CBB3D063DF35993E6B3328C69B8D2FAE5EC8AE672F54594BBDBFB003F`.
-APK 0.4.0 собран из финальных исходников, проверен `apksigner verify` (v2/v3 — Verifies),
-`aapt2 dump badging` (versionCode 4, versionName 0.4.0, minSdk 26, targetSdk 36,
+SHA-256 финального APK (0.7.0): `47BC6108A968D7D9FB8A649E193858AC57930A4F2906605DF644FB23D325CE98`.
+Предыдущая сборка 0.6.0: `28A0A5D89B2B3A5BE2E494AABFA6CE3911130663B7C40F90C55B01F74187D614`.
+APK 0.7.0 собран из финальных исходников, проверен `apksigner verify` (v2/v3 — Verifies),
+`aapt2 dump badging` (versionCode 7, versionName 0.7.0, minSdk 26, targetSdk 36,
 arm64-v8a, 0 разрешений), `zipalign` (проверка выравнивания при сборке — successful).
 
 Проверка APK: `apksigner verify` — подпись v2/v3 действительна; `aapt2 dump badging` —

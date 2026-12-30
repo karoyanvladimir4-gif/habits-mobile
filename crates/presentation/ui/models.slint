@@ -95,7 +95,7 @@ export struct RecommendationRow {
 export struct HabitStatRow {
     name: string,
     done: int,
-    expected: int,
+    expected: string,
     rate: int,
     streak: string,
 }
@@ -230,6 +230,8 @@ export struct ChartBar {
     // 0..100, already normalised by the controller.
     value: int,
     color: color,
+    // True when there is no observation: a gap, not a real zero.
+    missing: bool,
 }
 
 // One configurable progression chart: title, numeric caption and bars.

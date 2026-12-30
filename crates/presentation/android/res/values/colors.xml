@@ -3,6 +3,6 @@
     <!-- Warm paper, matching the Slint light theme (Theme.paper). -->
     <color name="paper">#F4F1EA</color>
     <color name="accent">#23607F</color>
-    <!-- Backdrop of the light stone arch + steps + flame icon (sampled from the artwork). -->
-    <color name="ic_launcher_background">#C8CACF</color>
+    <!-- Dark charcoal backdrop of the stone arch + steps + flame tile (sampled from the artwork). -->
+    <color name="ic_launcher_background">#2A2A2E</color>
 </resources>

@@ -103,8 +103,9 @@ impl AppController {
             InsightMetric {
                 label: "Привычки".into(),
                 value: format!(
-                    "{} из {:.0}",
-                    overview.completed_entries, overview.expected_entries
+                    "{} из {}",
+                    overview.completed_entries,
+                    format::expected_value(overview.expected_entries)
                 )
                 .into(),
                 hint: format!("{rate:.0}% выполнения").into(),
@@ -148,6 +149,7 @@ impl AppController {
                     0
                 },
                 color: accent,
+                missing: !day.has_data,
             })
             .collect();
         state.set_review_bars(ModelRc::new(VecModel::from(bars)));
@@ -158,7 +160,7 @@ impl AppController {
             .map(|stat| HabitStatRow {
                 name: stat.habit_name.clone().into(),
                 done: stat.completed.cast_signed(),
-                expected: stat.expected_completions.round() as i32,
+                expected: format::expected_value(stat.expected_completions).into(),
                 rate: (stat.completion_rate * 100.0).round() as i32,
                 streak: if stat.current_streak > 0 {
                     format::streak_ru(stat.current_streak, stat.streak_unit)
@@ -248,11 +250,11 @@ fn compare_weeks(current: &InsightsOverview, previous: &InsightsOverview) -> Str
         }
     }
     parts.push(format!(
-        "привычки {} из {:.0} против {} из {:.0}",
+        "привычки {} из {} против {} из {}",
         current.completed_entries,
-        current.expected_entries,
+        format::expected_value(current.expected_entries),
         previous.completed_entries,
-        previous.expected_entries
+        format::expected_value(previous.expected_entries)
     ));
     format!("К прошлой неделе: {}.", parts.join(" · "))
 }

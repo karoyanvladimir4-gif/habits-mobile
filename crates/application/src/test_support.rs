@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, NaiveDate, Utc};
-use habits_domain::habit::{Habit, HabitChange};
+use habits_domain::habit::{Habit, HabitChange, HabitSchedule, HabitScheduleVersion};
 use habits_domain::habit_entry::HabitEntry;
 use habits_domain::ids::{HabitId, NotificationId, SleepRecordId, TimeEntryId};
 use habits_domain::journal::JournalEntry;
@@ -25,6 +25,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct FakeHabitRepository {
     pub habits: Arc<Mutex<Vec<Habit>>>,
     pub history: Arc<Mutex<Vec<HabitChange>>>,
+    pub schedules: Arc<Mutex<std::collections::BTreeMap<HabitId, Vec<HabitScheduleVersion>>>>,
 }
 
 impl HabitRepository for FakeHabitRepository {
@@ -116,6 +117,44 @@ impl HabitRepository for FakeHabitRepository {
             });
         }
         Ok(())
+    }
+
+    fn record_schedule(
+        &self,
+        habit_id: HabitId,
+        schedule: &HabitSchedule,
+        valid_from: NaiveDate,
+    ) -> RepoResult<()> {
+        let mut all = lock(&self.schedules);
+        let versions = all.entry(habit_id).or_default();
+        if let Some(open) = versions
+            .iter_mut()
+            .find(|v| v.valid_from == valid_from && v.valid_to.is_none())
+        {
+            open.schedule = schedule.clone();
+            return Ok(());
+        }
+        if let Some(prev) = versions
+            .iter_mut()
+            .rev()
+            .find(|v| v.valid_to.is_none() && v.valid_from < valid_from)
+        {
+            prev.valid_to = valid_from.pred_opt();
+        }
+        versions.push(HabitScheduleVersion {
+            schedule: schedule.clone(),
+            valid_from,
+            valid_to: None,
+        });
+        versions.sort_by_key(|v| v.valid_from);
+        Ok(())
+    }
+
+    fn schedule_versions(&self, habit_id: HabitId) -> RepoResult<Vec<HabitScheduleVersion>> {
+        Ok(lock(&self.schedules)
+            .get(&habit_id)
+            .cloned()
+            .unwrap_or_default())
     }
 }
 

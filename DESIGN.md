@@ -261,12 +261,12 @@ supported font scale; the vertical scrollbar stays visible for discoverability.
 - **Icons**: 21 icons on a 24-unit grid, 2 px round-cap stroke (`Icon`, kinds
   0–20). No emoji, no icon font, no unicode glyph substitutes (ASCII `+` only in
   text labels like "+ Новая привычка" / "+ Вода · 8 стаканов").
-- **App mark**: light stone archway, stairs and a burning brazier on a soft grey
-  studio backdrop, in a rounded-square tile (radius ≈ 20 % of side, transparent
-  corners); used as the Android adaptive icon (light grey `#C8CACF` background +
-  `ic_launcher_foreground` 80 dp tile on the 108 dp canvas), the legacy launcher
-  PNGs, the 76 px onboarding emblem (`Image` of `assets/habits-icon-256.png`) and
-  `docs/icon.png`.
+- **App mark**: cream stone archway, stairs and a burning brazier on a dark
+  charcoal backdrop, in a rounded-square tile (radius ≈ 20 % of side, transparent
+  corners); used as the Android adaptive icon (charcoal `#2A2A2E` background +
+  `ic_launcher_foreground` 72 dp tile on the 108 dp canvas, matching the 72 dp
+  visible viewport), the legacy launcher PNGs, the 76 px onboarding emblem
+  (`Image` of `assets/habits-icon-256.png`) and `docs/icon.png`.
 
 ## Components
 

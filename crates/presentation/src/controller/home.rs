@@ -456,6 +456,17 @@ impl AppController {
         let weekday = today.weekday().num_days_from_monday() as u8;
         let due_count = board.len();
         let done_count = board.iter().filter(|item| item.is_completed()).count();
+        let today_sleep_actual = {
+            let mut found = false;
+            let total = sleep_history
+                .iter()
+                .filter(|record| record.date == today && record.kind == SleepKind::Night)
+                .fold(0_u32, |acc, record| {
+                    found = true;
+                    acc.saturating_add(record.actual_sleep_minutes())
+                });
+            found.then_some(total)
+        };
         let theme = ui.global::<Theme>();
 
         // ---- active habits ------------------------------------------------
@@ -474,31 +485,30 @@ impl AppController {
             let mut parts: Vec<String> = Vec::new();
             let mut sum = 0.0_f64;
             let mut count = 0_u32;
-            let habit_share = if due_count > 0 {
-                f64::from(u32::try_from(done_count).unwrap_or(0))
-                    / f64::from(u32::try_from(due_count).unwrap_or(1))
-            } else {
-                1.0
-            };
-            parts.push(format!("привычки {:.0}%", habit_share * 100.0));
-            sum += habit_share.min(1.0);
-            count += 1;
+            if due_count > 0 {
+                let habit_share = f64::from(u32::try_from(done_count).unwrap_or(0))
+                    / f64::from(u32::try_from(due_count).unwrap_or(1));
+                parts.push(format!("привычки {:.0}%", habit_share * 100.0));
+                sum += habit_share.min(1.0);
+                count += 1;
+            }
             if features.time_tracking && settings.useful_minutes_goal > 0 {
                 let useful: u32 = week_entries
                     .iter()
                     .filter(|entry| entry.date == today && entry.category == TimeCategory::Useful)
-                    .map(|entry| entry.minutes.value())
-                    .sum();
+                    .fold(0_u32, |acc, entry| {
+                        acc.saturating_add(entry.minutes.value())
+                    });
                 let share = (f64::from(useful) / f64::from(settings.useful_minutes_goal)).min(1.0);
                 parts.push(format!("время {:.0}%", share * 100.0));
                 sum += share;
                 count += 1;
             }
-            if features.sleep && settings.sleep_goal_minutes > 0 {
-                let share = today_night.map_or(0.0, |record| {
-                    (f64::from(record.duration_minutes()) / f64::from(settings.sleep_goal_minutes))
-                        .min(1.0)
-                });
+            if features.sleep
+                && settings.sleep_goal_minutes > 0
+                && let Some(minutes) = today_sleep_actual
+            {
+                let share = (f64::from(minutes) / f64::from(settings.sleep_goal_minutes)).min(1.0);
                 parts.push(format!("сон {:.0}%", share * 100.0));
                 sum += share;
                 count += 1;
@@ -544,44 +554,30 @@ impl AppController {
         // ---- habit calendar (5 weeks) ------------------------------------
         if settings.home_card_shown("habit_calendar") {
             let start = today - chrono::Days::new(34);
-            let habits = self.services.habits.list_habits(false).unwrap_or_default();
-            let entries = DateRange::new(start, today)
-                .ok()
-                .and_then(|range| self.services.repos.habit_entries.list_between(range).ok())
-                .unwrap_or_default();
             let mut cells = Vec::with_capacity(35);
             let mut planned_days = 0_u32;
             let mut full_days = 0_u32;
-            for offset in 0..35_u64 {
-                let Some(day) = start.checked_add_days(chrono::Days::new(offset)) else {
-                    continue;
-                };
-                let due: Vec<_> = habits
-                    .iter()
-                    .filter(|habit| habit.is_active_on(day) && habit.is_due_on(day))
-                    .collect();
-                let done = entries
-                    .iter()
-                    .filter(|entry| {
-                        entry.date == day
-                            && entry.completed
-                            && due.iter().any(|habit| habit.id == entry.habit_id)
-                    })
-                    .count();
-                let level = if due.is_empty() {
-                    0
-                } else {
-                    planned_days += 1;
-                    if done == 0 {
-                        1
-                    } else if done >= due.len() {
-                        full_days += 1;
-                        3
+            let calendar = DateRange::new(start, today)
+                .ok()
+                .and_then(|range| self.services.calendar.range(range).ok());
+            if let Some(month) = calendar {
+                for day in &month.days {
+                    let summary = day.summary;
+                    let level = if summary.due_habits == 0 {
+                        0
                     } else {
-                        2
-                    }
-                };
-                cells.push(HeatCell { level });
+                        planned_days += 1;
+                        if summary.completed_habits == 0 {
+                            1
+                        } else if summary.completed_habits >= summary.due_habits {
+                            full_days += 1;
+                            3
+                        } else {
+                            2
+                        }
+                    };
+                    cells.push(HeatCell { level });
+                }
             }
             state.set_home_calendar_cells(ModelRc::new(VecModel::from(cells)));
             state.set_home_calendar_hint(
@@ -590,7 +586,6 @@ impl AppController {
         }
 
         // ---- statistics blocks -------------------------------------------
-        let habits_for_period = || self.services.habits.list_habits(false).unwrap_or_default();
         if settings.home_card_shown("stats_day") {
             let focus = today_score.unwrap_or(0.0);
             let mut detail: Vec<String> = Vec::new();
@@ -603,12 +598,9 @@ impl AppController {
                 detail.push(format!("полезно {}", format::minutes_hhmm(useful)));
             }
             if features.sleep
-                && let Some(record) = today_night
+                && let Some(minutes) = today_sleep_actual
             {
-                detail.push(format!(
-                    "сон {}",
-                    format::duration_ru(record.duration_minutes())
-                ));
+                detail.push(format!("сон {}", format::duration_ru(minutes)));
             }
             state.set_home_stat_day_value(format!("{focus:.0} из 100").into());
             state.set_home_stat_day_hint(
@@ -617,41 +609,27 @@ impl AppController {
             state.set_home_stat_day_detail(detail.join(" · ").into());
         }
         if settings.home_card_shown("stats_week") || settings.home_card_shown("stats_month") {
-            let habits = habits_for_period();
             let stat_text = |days: u64| -> (String, String, String) {
                 let start = today - chrono::Days::new(days - 1);
-                let entries = DateRange::new(start, today)
-                    .ok()
-                    .and_then(|range| self.services.repos.habit_entries.list_between(range).ok())
-                    .unwrap_or_default();
                 let mut due_total = 0_u32;
                 let mut done_total = 0_u32;
                 let mut active_days = 0_u32;
                 let mut done_days = 0_u32;
-                for offset in 0..days {
-                    let Some(day) = start.checked_add_days(chrono::Days::new(offset)) else {
-                        continue;
-                    };
-                    let due: Vec<_> = habits
-                        .iter()
-                        .filter(|habit| habit.is_active_on(day) && habit.is_due_on(day))
-                        .collect();
-                    if due.is_empty() {
-                        continue;
-                    }
-                    active_days += 1;
-                    let done = entries
-                        .iter()
-                        .filter(|entry| {
-                            entry.date == day
-                                && entry.completed
-                                && due.iter().any(|habit| habit.id == entry.habit_id)
-                        })
-                        .count();
-                    due_total += u32::try_from(due.len()).unwrap_or(0);
-                    done_total += u32::try_from(done).unwrap_or(0);
-                    if done >= due.len() {
-                        done_days += 1;
+                if let Ok(range) = DateRange::new(start, today)
+                    && let Ok(calendar) = self.services.calendar.range(range)
+                {
+                    for day in &calendar.days {
+                        let summary = day.summary;
+                        if summary.due_habits == 0 {
+                            continue;
+                        }
+                        active_days += 1;
+                        due_total = due_total.saturating_add(summary.due_habits);
+                        let done = summary.completed_habits.min(summary.due_habits);
+                        done_total = done_total.saturating_add(done);
+                        if done >= summary.due_habits {
+                            done_days += 1;
+                        }
                     }
                 }
                 let detail = if active_days == 0 {
@@ -804,9 +782,15 @@ impl AppController {
         // ---- overall progress --------------------------------------------
         if settings.home_card_shown("overall_progress") {
             if let Some(value) = overall {
-                let average = value.average.unwrap_or(0.0);
-                state.set_home_overall_value(format!("{average:.0}/100").into());
-                state.set_home_overall_percent(average.round().clamp(0.0, 100.0) as i32);
+                let average = value.average;
+                state.set_home_overall_value(
+                    average
+                        .map_or_else(|| "—".to_owned(), |score| format!("{score:.0}/100"))
+                        .into(),
+                );
+                state.set_home_overall_percent(
+                    average.map_or(0, |score| score.round().clamp(0.0, 100.0) as i32),
+                );
                 state.set_home_overall_hint(
                     format!(
                         "Средняя продуктивность за {} дн. с данными",
@@ -827,12 +811,28 @@ impl AppController {
             .filter(|record| record.kind == SleepKind::Night)
             .max_by_key(|record| record.date)
             .or(today_night);
+        let latest_night_date = sleep_history
+            .iter()
+            .filter(|record| record.kind == SleepKind::Night)
+            .map(|record| record.date)
+            .max()
+            .or_else(|| today_night.map(|record| record.date));
+        let latest_sleep_actual: Option<u32> = latest_night_date.map(|date| {
+            sleep_history
+                .iter()
+                .filter(|record| record.date == date && record.kind == SleepKind::Night)
+                .fold(0_u32, |acc, record| {
+                    acc.saturating_add(record.actual_sleep_minutes())
+                })
+        });
         if settings.home_card_shown("sleep_duration") {
             let (value, hint) = latest_night.map_or_else(
                 || ("—".to_owned(), "Нет записи о ночном сне".to_owned()),
                 |record| {
                     (
-                        format::duration_ru(record.duration_minutes()),
+                        format::duration_ru(
+                            latest_sleep_actual.unwrap_or_else(|| record.actual_sleep_minutes()),
+                        ),
                         format!(
                             "Последний ночной сон · {}",
                             format::date_with_format(record.date, settings.date_format)
@@ -866,7 +866,7 @@ impl AppController {
                 state.set_home_sleep_goal_hint("Задайте её в Настройки → Сон.".into());
                 state.set_home_sleep_goal_met(false);
             } else {
-                let last = latest_night.map_or(0, SleepRecord::duration_minutes);
+                let last = latest_sleep_actual.unwrap_or(0);
                 state.set_home_sleep_goal_value(format::duration_ru(goal).into());
                 state.set_home_sleep_goal_met(last >= goal);
                 let hint = if latest_night.is_none() {
@@ -919,7 +919,10 @@ impl AppController {
                 .iter()
                 .filter(|record| record.date == today && record.kind == SleepKind::Nap)
                 .collect();
-            let total: u32 = naps.iter().map(|record| record.duration_minutes()).sum();
+            let total: u32 = naps
+                .iter()
+                .map(|record| record.actual_sleep_minutes())
+                .fold(0_u32, u32::saturating_add);
             let value = if naps.is_empty() {
                 "Нет записи".to_owned()
             } else if naps.len() > 1 {
@@ -946,13 +949,20 @@ impl AppController {
                 let Some(day) = start.checked_add_days(chrono::Days::new(offset)) else {
                     continue;
                 };
-                let minutes = sleep_history
+                let day_records: Vec<&SleepRecord> = sleep_history
                     .iter()
-                    .find(|record| record.date == day && record.kind == SleepKind::Night)
-                    .map(SleepRecord::duration_minutes);
+                    .filter(|record| record.date == day && record.kind == SleepKind::Night)
+                    .collect();
+                let minutes = if day_records.is_empty() {
+                    None
+                } else {
+                    Some(day_records.iter().fold(0_u32, |acc, record| {
+                        acc.saturating_add(record.actual_sleep_minutes())
+                    }))
+                };
                 if let Some(value) = minutes {
                     with_data += 1;
-                    total_minutes += value;
+                    total_minutes = total_minutes.saturating_add(value);
                 }
                 bars.push(ChartBar {
                     label: day.day().to_string().into(),
@@ -962,6 +972,7 @@ impl AppController {
                             .clamp(0.0, 100.0) as i32
                     }),
                     color: indigo,
+                    missing: minutes.is_none(),
                 });
             }
             state.set_home_sleep_bars(ModelRc::new(VecModel::from(bars)));

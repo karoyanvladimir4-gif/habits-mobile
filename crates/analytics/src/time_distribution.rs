@@ -31,7 +31,7 @@ impl TimeDistribution {
         if self.total_minutes == 0 {
             0.0
         } else {
-            focus / f64::from(self.total_minutes)
+            (focus / f64::from(self.total_minutes)).clamp(0.0, 1.0)
         }
     }
 
@@ -49,14 +49,26 @@ pub fn time_distribution(entries: &[TimeEntry]) -> TimeDistribution {
     let mut distribution = TimeDistribution::default();
     for entry in entries {
         let minutes = entry.minutes.value();
-        distribution.total_minutes += minutes;
-        distribution.entries += 1;
+        distribution.total_minutes = distribution.total_minutes.saturating_add(minutes);
+        distribution.entries = distribution.entries.saturating_add(1);
         match entry.category {
-            TimeCategory::Useful => distribution.useful_minutes += minutes,
-            TimeCategory::Neutral => distribution.neutral_minutes += minutes,
-            TimeCategory::Wasted => distribution.wasted_minutes += minutes,
+            TimeCategory::Useful => {
+                distribution.useful_minutes = distribution.useful_minutes.saturating_add(minutes);
+            }
+            TimeCategory::Neutral => {
+                distribution.neutral_minutes = distribution.neutral_minutes.saturating_add(minutes);
+            }
+            TimeCategory::Wasted => {
+                distribution.wasted_minutes = distribution.wasted_minutes.saturating_add(minutes);
+            }
         }
     }
+    distribution.total_minutes = distribution.total_minutes.max(
+        distribution
+            .useful_minutes
+            .saturating_add(distribution.neutral_minutes)
+            .saturating_add(distribution.wasted_minutes),
+    );
     distribution
 }
 

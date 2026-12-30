@@ -105,7 +105,7 @@ pub fn render_markdown(overview: &InsightsOverview) -> String {
     out.push_str(&format!(
         "- Привычки: **{} из {}** ожидаемых выполнений\n",
         overview.completed_entries,
-        overview.expected_entries.round()
+        format_expected(overview.expected_entries)
     ));
     if let Some(average) = overview.sleep.average_duration_minutes {
         out.push_str(&format!(
@@ -132,10 +132,10 @@ pub fn render_markdown(overview: &InsightsOverview) -> String {
         out.push_str("| Привычка | Выполнено | Ожидалось | Серия |\n|---|---:|---:|---:|\n");
         for stat in &overview.habit_stats {
             out.push_str(&format!(
-                "| {} | {} | {:.0} | {}{} |\n",
+                "| {} | {} | {} | {}{} |\n",
                 escape_table(&stat.habit_name),
                 stat.completed,
-                stat.expected_completions,
+                format_expected(stat.expected_completions),
                 stat.current_streak,
                 match stat.streak_unit {
                     habits_domain::streak::StreakUnit::Days => " дн.",
@@ -160,14 +160,22 @@ pub fn render_markdown(overview: &InsightsOverview) -> String {
         }
     }
 
-    if let Some(correlation) = overview.sleep_productivity_correlation {
+    if let Some(correlation) = overview.sleep_productivity_correlation
+        && overview.sleep_productivity_pairs
+            >= u32::try_from(habits_analytics::correlation::MIN_CORRELATION_PAIRS).unwrap_or(14)
+    {
         out.push_str(&format!(
-            "\n_Корреляция сна и продуктивности: r = {correlation:.2}._\n"
+            "\n_Корреляция сна и продуктивности (без компонента сна в оценке): r = {correlation:.2}, дней: {}._\n",
+            overview.sleep_productivity_pairs
         ));
     }
-    if let Some(correlation) = overview.mood_productivity_correlation {
+    if let Some(correlation) = overview.mood_productivity_correlation
+        && overview.mood_productivity_pairs
+            >= u32::try_from(habits_analytics::correlation::MIN_CORRELATION_PAIRS).unwrap_or(14)
+    {
         out.push_str(&format!(
-            "\n_Корреляция настроения и продуктивности: r = {correlation:.2}._\n"
+            "\n_Корреляция настроения и продуктивности: r = {correlation:.2}, дней: {}._\n",
+            overview.mood_productivity_pairs
         ));
     }
     out.push_str("\n---\n_Сгенерировано локально приложением Habits._\n");
@@ -198,8 +206,8 @@ pub fn render_csv(overview: &InsightsOverview) -> String {
             .sleep_minutes
             .map_or_else(String::new, |value| value.to_string());
         let mood = day.mood.map_or_else(String::new, |value| value.to_string());
-        let optional = |value: u32| {
-            if day.has_data {
+        let optional_time = |value: u32| {
+            if day.tracked_minutes > 0 {
                 value.to_string()
             } else {
                 String::new()
@@ -210,10 +218,10 @@ pub fn render_csv(overview: &InsightsOverview) -> String {
             day.date,
             day.completed_habits,
             day.due_habits,
-            optional(day.useful_minutes),
-            optional(neutral),
-            optional(day.wasted_minutes),
-            optional(day.tracked_minutes),
+            optional_time(day.useful_minutes),
+            optional_time(neutral),
+            optional_time(day.wasted_minutes),
+            optional_time(day.tracked_minutes),
             u8::from(day.has_journal),
         ));
     }
@@ -252,7 +260,11 @@ pub fn render_html(overview: &InsightsOverview) -> String {
             .map_or_else(|| "—".to_owned(), |v| format!("{v:.0}/100")),
         overview.productivity_trend.as_ref().map_or_else(
             || "мало данных".to_owned(),
-            |t| format!("{:.0}%", t.change_percent.unwrap_or(0.0) * 100.0),
+            |t| match t.change_percent {
+                Some(percent) => format!("{:.0}%", percent * 100.0),
+                None if t.change.abs() <= f64::EPSILON => "без изменений".to_owned(),
+                None => "нет базы для %".to_owned(),
+            },
         ),
     ));
     out.push_str(&metric(
@@ -260,7 +272,7 @@ pub fn render_html(overview: &InsightsOverview) -> String {
         format!(
             "{} из {}",
             overview.completed_entries,
-            overview.expected_entries.round()
+            format_expected(overview.expected_entries)
         ),
         "выполнено".to_owned(),
     ));
@@ -303,10 +315,10 @@ pub fn render_html(overview: &InsightsOverview) -> String {
         );
         for stat in &overview.habit_stats {
             out.push_str(&format!(
-                "<tr><td>{}</td><td>{}</td><td>{:.0}</td><td>{}</td></tr>",
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
                 html_escape(&stat.habit_name),
                 stat.completed,
-                stat.expected_completions,
+                format_expected(stat.expected_completions),
                 stat.current_streak
             ));
         }
@@ -328,6 +340,17 @@ pub fn render_html(overview: &InsightsOverview) -> String {
     }
     out.push_str("</div><p class=\"muted\">Сгенерировано локально приложением Habits.</p></main></body></html>");
     out
+}
+
+fn format_expected(value: f64) -> String {
+    if !value.is_finite() {
+        return "—".to_owned();
+    }
+    if (value - value.round()).abs() < 1e-9 {
+        format!("{}", value.round() as i64)
+    } else {
+        format!("{value:.1}")
+    }
 }
 
 fn html_escape(value: &str) -> String {
@@ -363,6 +386,7 @@ mod tests {
                 naps: 0,
                 average_duration_minutes: Some(420.0),
                 median_duration_minutes: None,
+                average_time_in_bed_minutes: None,
                 average_quality: Some(4.0),
                 bedtime_mean_minutes: None,
                 bedtime_stddev_minutes: None,
@@ -401,8 +425,8 @@ mod tests {
             year_activity: Vec::new(),
             best_time_of_day: None,
             missed_habits: Vec::new(),
-            sleep_productivity_pairs: 0,
-            mood_productivity_pairs: 0,
+            sleep_productivity_pairs: 14,
+            mood_productivity_pairs: 14,
             sleep_correlation_confidence: String::new(),
             key_findings: Vec::new(),
         }
@@ -554,5 +578,51 @@ mod tests {
         assert_eq!(files.len(), 2);
         assert!(files[0].1.contains("# Отчёт о привычках"));
         assert!(files[1].1.contains("\"range\""));
+    }
+
+    #[test]
+    fn csv_keeps_time_columns_empty_when_only_habits_have_data() {
+        use crate::insights::DailyProductivity;
+
+        let mut data = overview();
+        data.productivity_by_day = vec![DailyProductivity {
+            date: chrono::NaiveDate::from_ymd_opt(2026, 2, 1).unwrap(),
+            score: 100.0,
+            has_data: true,
+            sleep_minutes: None,
+            completed_habits: 1,
+            due_habits: 1,
+            tracked_minutes: 0,
+            useful_minutes: 0,
+            wasted_minutes: 0,
+            mood: None,
+            energy: None,
+            has_journal: false,
+            habit_component: Some(100.0),
+            time_component: None,
+            sleep_component: None,
+        }];
+        let csv = render_csv(&data);
+        let row = csv.lines().nth(1).unwrap();
+        assert_eq!(row, "2026-02-01,100,1,1,,,,,,,0");
+    }
+
+    #[test]
+    fn html_does_not_show_zero_percent_without_a_baseline() {
+        let mut data = overview();
+        data.productivity_trend = habits_analytics::trend::compare_periods(&[60.0], &[0.0]);
+        let html = render_html(&data);
+        assert!(html.contains("нет базы для %"));
+        assert!(!html.contains(">0%<"));
+    }
+
+    #[test]
+    fn markdown_skips_correlations_below_minimum_pairs() {
+        let mut data = overview();
+        data.sleep_productivity_pairs = 3;
+        data.mood_productivity_pairs = 3;
+        let markdown = render_markdown(&data);
+        assert!(!markdown.contains("Корреляция сна"));
+        assert!(!markdown.contains("Корреляция настроения"));
     }
 }

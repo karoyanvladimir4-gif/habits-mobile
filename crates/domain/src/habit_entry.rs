@@ -97,6 +97,10 @@ pub struct HabitEntry {
     pub events: Vec<HabitEvent>,
 }
 
+/// Upper bound for a single logged amount; protects aggregate sums (and the
+/// cumulative-goal charts) from overflowing to infinity.
+pub const MAX_LOGGED_AMOUNT: f64 = 1_000_000_000.0;
+
 impl HabitEntry {
     pub fn log(
         habit: &Habit,
@@ -105,7 +109,7 @@ impl HabitEntry {
         note: &str,
         logged_at: DateTime<Utc>,
     ) -> Result<Self, DomainError> {
-        if !amount.is_finite() || amount < 0.0 {
+        if !amount.is_finite() || !(0.0..=MAX_LOGGED_AMOUNT).contains(&amount) {
             return Err(DomainError::InvalidAmount);
         }
         let target = habit.target_for(date);
@@ -218,7 +222,7 @@ impl HabitEntry {
         amount: f64,
         logged_at: DateTime<Utc>,
     ) -> Result<Self, DomainError> {
-        if !amount.is_finite() || amount < 0.0 {
+        if !amount.is_finite() || !(0.0..=MAX_LOGGED_AMOUNT).contains(&amount) {
             return Err(DomainError::InvalidAmount);
         }
         self.amount = amount;
@@ -237,7 +241,7 @@ impl HabitEntry {
         amount: f64,
         logged_at: DateTime<Utc>,
     ) -> Result<Self, DomainError> {
-        if !amount.is_finite() || amount < 0.0 {
+        if !amount.is_finite() || !(0.0..=MAX_LOGGED_AMOUNT).contains(&amount) {
             return Err(DomainError::InvalidAmount);
         }
         let target = habit.target_for(self.date);
@@ -300,11 +304,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_negative_or_non_finite_amounts() {
+    fn rejects_negative_non_finite_or_unbounded_amounts() {
         let habit = sample_habit(1.0);
         let date = NaiveDate::from_ymd_opt(2026, 2, 1).unwrap();
         assert!(HabitEntry::log(&habit, date, -1.0, "", Utc::now()).is_err());
         assert!(HabitEntry::log(&habit, date, f64::NAN, "", Utc::now()).is_err());
+        assert!(HabitEntry::log(&habit, date, 1e308, "", Utc::now()).is_err());
+        assert!(HabitEntry::log(&habit, date, MAX_LOGGED_AMOUNT + 1.0, "", Utc::now()).is_err());
     }
 
     #[test]

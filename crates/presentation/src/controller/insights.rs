@@ -271,8 +271,10 @@ impl AppController {
         if settings.features.insights
             && let Ok(overall) = self.services.insights.overall_productivity()
         {
-            let average = overall.average.unwrap_or(0.0);
-            state.set_insight_overall_progress(format!("{average:.0}/100").into());
+            let value = overall
+                .average
+                .map_or_else(|| "—".to_owned(), |average| format!("{average:.0}/100"));
+            state.set_insight_overall_progress(value.into());
             state.set_insight_overall_hint(
                 format!(
                     "Средняя продуктивность за всё время · дней с данными: {}",
@@ -297,8 +299,8 @@ impl AppController {
             } else {
                 let total: u32 = naps
                     .iter()
-                    .map(habits_domain::sleep::SleepRecord::duration_minutes)
-                    .sum();
+                    .map(habits_domain::sleep::SleepRecord::actual_sleep_minutes)
+                    .fold(0_u32, u32::saturating_add);
                 let count = u32::try_from(naps.len()).unwrap_or(1).max(1);
                 state.set_insight_nap_stats(
                     format!("{count} раз · в среднем {}", format_minutes(total / count)).into(),
@@ -624,8 +626,11 @@ fn notify_new_achievements(ui: &AppWindow, overview: &InsightsOverview, seen: &S
     let Ok(mut guard) = seen.lock() else {
         return;
     };
-    let current: std::collections::BTreeSet<String> =
-        codes.iter().map(|(code, _, _)| code.clone()).collect();
+    let current: std::collections::BTreeSet<String> = codes
+        .iter()
+        .filter(|(_, _, unlocked)| *unlocked)
+        .map(|(code, _, _)| code.clone())
+        .collect();
     if let Some(previous) = guard.as_ref() {
         let titles: Vec<&str> = codes
             .iter()
@@ -771,8 +776,9 @@ fn populate_insights(
             label: "Привычки".into(),
             value: format!("{habit_pct:.0}%").into(),
             hint: format!(
-                "{} из {:.0} отметок",
-                overview.completed_entries, overview.expected_entries
+                "{} из {} отметок",
+                overview.completed_entries,
+                format::expected_value(overview.expected_entries)
             )
             .into(),
         },
@@ -848,8 +854,11 @@ fn populate_insights(
             .iter()
             .map(|item| {
                 format!(
-                    "{} (пропущено ~{}, выполнено {} из {:.0})",
-                    item.name, item.missed, item.completed, item.expected
+                    "{} (пропущено ~{}, выполнено {} из {})",
+                    item.name,
+                    item.missed,
+                    item.completed,
+                    format::expected_value(item.expected)
                 )
             })
             .collect();
@@ -885,8 +894,9 @@ fn populate_insights(
     });
     state.set_insight_habit_completion_hint(
         format!(
-            "Выполнено {} из {:.0} плановых отметок",
-            overview.completed_entries, overview.expected_entries
+            "Выполнено {} из {} плановых отметок",
+            overview.completed_entries,
+            format::expected_value(overview.expected_entries)
         )
         .into(),
     );
@@ -989,12 +999,12 @@ fn populate_insights(
             let delta = (current - previous) / previous * 100.0;
             let sign = if delta >= 0.0 { "+" } else { "−" };
             format!(
-                "Сравнение с прошлым периодом: продуктивность {current:.0} против {previous:.0} ({sign}{:.0}%) · привычки {} из {:.0} против {} из {:.0}.",
+                "Сравнение с прошлым периодом: продуктивность {current:.0} против {previous:.0} ({sign}{:.0}%) · привычки {} из {} против {} из {}.",
                 delta.abs(),
                 overview.completed_entries,
-                overview.expected_entries,
+                format::expected_value(overview.expected_entries),
                 overview.previous_completed_entries,
-                overview.previous_expected_entries
+                format::expected_value(overview.previous_expected_entries)
             )
         }
         (Some(current), Some(previous)) => format!(
@@ -1042,7 +1052,7 @@ fn populate_insights(
         state.set_insight_sleep_average(sleep_value.clone().into());
         state.set_insight_sleep_average_hint(
             format!(
-                "Средний ночной сон за {period} дн. · записей: {}",
+                "Средний ночной сон за {period} дн. · ночей: {}",
                 overview.sleep.nights
             )
             .into(),
@@ -1051,10 +1061,7 @@ fn populate_insights(
             match stddev {
                 Some(value) => (
                     habits_analytics::sleep_stats::regularity_phrase(value),
-                    format!(
-                        "Отклонение от среднего · оценка стабильности {:.0}/100",
-                        (100.0 * (-value / 60.0).exp()).clamp(0.0, 100.0)
-                    ),
+                    format!("Отклонение от среднего · σ = {:.0} мин", value.max(0.0)),
                 ),
                 None => ("—".to_owned(), "Пока мало данных о ночном сне.".to_owned()),
             }
@@ -1128,7 +1135,7 @@ fn populate_insights(
         .map(|stat| HabitStatRow {
             name: stat.habit_name.clone().into(),
             done: stat.completed.cast_signed(),
-            expected: stat.expected_completions.round() as i32,
+            expected: format::expected_value(stat.expected_completions).into(),
             rate: (stat.completion_rate * 100.0).round() as i32,
             streak: if stat.current_streak > 0 {
                 format::streak_ru(stat.current_streak, stat.streak_unit)
@@ -1178,6 +1185,7 @@ fn populate_rhythm(
                 0
             },
             color: accent,
+            missing: !day.has_data,
         })
         .collect();
     let sleep: Vec<ChartBar> = if features.sleep {
@@ -1190,6 +1198,7 @@ fn populate_rhythm(
                         .clamp(0.0, 100.0) as i32
                 }),
                 color: indigo,
+                missing: day.sleep_minutes.is_none(),
             })
             .collect()
     } else {
@@ -1311,6 +1320,7 @@ fn populate_year(
                 label: labels[index].into(),
                 value,
                 color: accent,
+                missing: buckets[index].is_empty(),
             }
         })
         .collect();

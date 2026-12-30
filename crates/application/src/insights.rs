@@ -3,12 +3,14 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use chrono::{Datelike as _, NaiveDate, Timelike as _};
+use chrono::{Datelike as _, FixedOffset, NaiveDate, Timelike as _};
 use habits_analytics::achievements::{
     Achievement, AchievementInputs, achievements, longest_day_streak,
 };
-use habits_analytics::correlation::{MIN_CORRELATION_PAIRS, correlation_confidence, pearson_pairs};
-use habits_analytics::habit_stats::{HabitStats, habit_stats as compute_habit_stats};
+use habits_analytics::correlation::{
+    MIN_CORRELATION_PAIRS, correlation_confidence, pearson_pairs_reliable,
+};
+use habits_analytics::habit_stats::{HabitStats, habit_stats_with as compute_habit_stats};
 use habits_analytics::productivity::{ProductivityScore, ProductivityWeights};
 use habits_analytics::recommendations::{Recommendation, RecommendationContext, recommendations};
 use habits_analytics::sleep_stats::{SleepStats, sleep_stats};
@@ -17,8 +19,10 @@ use habits_analytics::summary::DaySummary;
 use habits_analytics::time_distribution::{TimeDistribution, time_distribution};
 use habits_analytics::trend::{Trend, compare_periods};
 use habits_domain::days::DayOfWeek;
+use habits_domain::habit_entry::HabitEntry;
 use habits_domain::ports::Clock;
 use habits_domain::range::DateRange;
+use habits_domain::streak::StreakUnit;
 use serde::{Deserialize, Serialize};
 
 use crate::aggregate::RangeAggregate;
@@ -180,13 +184,23 @@ impl InsightsService {
 
     pub fn overview(&self, range: DateRange, week_start: DayOfWeek) -> AppResult<InsightsOverview> {
         let today = self.clock.today();
-        let aggregate = RangeAggregate::load(&self.reads, range)?;
+        let aggregate = RangeAggregate::load_at(&self.reads, range, today)?;
 
         let mut stats = Vec::new();
-        for habit in aggregate.habits.iter().filter(|habit| habit.is_active()) {
+        for habit in aggregate
+            .habits
+            .iter()
+            .filter(|habit| range.iter_dates().any(|date| habit.is_active_on(date)))
+        {
             let history = self.reads.habit_entries.list_for_habit(habit.id)?;
             stats.push(compute_habit_stats(
-                habit, &history, range, today, week_start,
+                habit,
+                &history,
+                range,
+                today,
+                week_start,
+                aggregate.versions(habit.id),
+                aggregate.global_pause(),
             ));
         }
 
@@ -206,10 +220,12 @@ impl InsightsService {
             }
             // Backdated marks would distort "best time of day": only count
             // entries logged on the same local calendar day they belong to.
-            if entry.logged_at.with_timezone(&chrono::Local).date_naive() != entry.date {
+            // Use the stored UTC offset at logging time (not the device's
+            // current timezone), so travelling does not move old entries.
+            let (local_date, hour) = entry_local_date_hour(&entry);
+            if local_date != entry.date {
                 continue;
             }
-            let hour = entry.logged_at.with_timezone(&chrono::Local).hour();
             let slot = match hour {
                 6..=11 => 0,
                 12..=16 => 1,
@@ -289,10 +305,14 @@ impl InsightsService {
             })
             .collect();
 
+        // An in-progress today is shown in the daily list but never biases
+        // period averages, trends or correlations.
+        let complete_day =
+            |day: &DailyProductivity| day.has_data && !(range.end() == today && day.date == today);
         let component_average = |pick: fn(&DailyProductivity) -> Option<f64>| -> Option<f64> {
             let values: Vec<f64> = daily
                 .iter()
-                .filter(|day| day.has_data)
+                .filter(|day| complete_day(day))
                 .filter_map(pick)
                 .collect();
             mean(&values)
@@ -305,11 +325,14 @@ impl InsightsService {
         let mut previous_productivity_average = None;
         let mut previous_completed_entries = 0_u32;
         let mut previous_expected_entries = 0.0_f64;
-        if let Ok(previous_range) = DateRange::new(
-            range.start() - chrono::Days::new(u64::try_from(range.days()).unwrap_or(0)),
-            range.start() - chrono::Days::new(1),
-        ) {
-            let previous = RangeAggregate::load(&self.reads, previous_range)?;
+        if let (Some(start), Some(end)) = (
+            range
+                .start()
+                .checked_sub_days(chrono::Days::new(u64::try_from(range.days()).unwrap_or(0))),
+            range.start().checked_sub_days(chrono::Days::new(1)),
+        ) && let Ok(previous_range) = DateRange::new(start, end)
+        {
+            let previous = RangeAggregate::load_at(&self.reads, previous_range, today)?;
             let scores: Vec<f64> = previous_range
                 .iter_dates()
                 .map(|date| previous.productivity(date, ProductivityWeights::default()))
@@ -317,51 +340,69 @@ impl InsightsService {
                 .map(|score| score.total)
                 .collect();
             previous_productivity_average = mean(&scores);
-            previous_completed_entries = previous_range
-                .iter_dates()
-                .map(|date| previous.summary(date).completed_habits)
-                .sum();
-            previous_expected_entries = previous
-                .habits
-                .iter()
-                .filter(|habit| {
-                    previous_range
-                        .iter_dates()
-                        .any(|date| habit.is_active_on(date))
-                })
-                .map(|habit| habit.schedule.expected_completions(previous_range))
-                .sum();
+            for habit in previous.habits.iter().filter(|habit| {
+                previous_range
+                    .iter_dates()
+                    .any(|date| habit.is_active_on(date))
+            }) {
+                let history = self.reads.habit_entries.list_for_habit(habit.id)?;
+                let stat = compute_habit_stats(
+                    habit,
+                    &history,
+                    previous_range,
+                    today,
+                    week_start,
+                    previous.versions(habit.id),
+                    previous.global_pause(),
+                );
+                previous_completed_entries =
+                    previous_completed_entries.saturating_add(stat.completed);
+                previous_expected_entries += stat.expected_completions;
+            }
         }
 
         let scored: Vec<f64> = daily
             .iter()
-            .filter(|day| day.has_data)
+            .filter(|day| complete_day(day))
             .map(|day| day.score)
             .collect();
         let productivity_average = mean(&scored);
 
-        let middle = daily.len() / 2;
-        let previous: Vec<f64> = daily[..middle]
-            .iter()
-            .filter(|day| day.has_data)
-            .map(|day| day.score)
-            .collect();
-        let current: Vec<f64> = daily[middle..]
-            .iter()
-            .filter(|day| day.has_data)
-            .map(|day| day.score)
-            .collect();
-        let productivity_trend = compare_periods(&current, &previous);
+        let complete_daily: Vec<&DailyProductivity> =
+            daily.iter().filter(|day| complete_day(day)).collect();
+        let half = complete_daily.len() / 2;
+        let (previous_scores, current_scores) = if half >= 3 {
+            let tail_start = complete_daily.len() - half;
+            (
+                complete_daily[..half]
+                    .iter()
+                    .map(|day| day.score)
+                    .collect::<Vec<_>>(),
+                complete_daily[tail_start..]
+                    .iter()
+                    .map(|day| day.score)
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let productivity_trend = compare_periods(&current_scores, &previous_scores);
 
+        // Sleep correlation uses productivity WITHOUT the sleep component so
+        // the predictor is not embedded in the outcome by construction.
         let sleep_productivity_pairs: Vec<(f64, f64)> = daily
             .iter()
-            .filter(|day| day.has_data)
+            .filter(|day| complete_day(day))
             .filter_map(|day| {
-                day.sleep_minutes
-                    .map(|minutes| (f64::from(minutes), day.score))
+                let minutes = day.sleep_minutes?;
+                let score =
+                    aggregate.productivity_without_sleep(day.date, ProductivityWeights::default());
+                score
+                    .has_data()
+                    .then_some((f64::from(minutes), score.total))
             })
             .collect();
-        let sleep_productivity_correlation = pearson_pairs(&sleep_productivity_pairs);
+        let sleep_productivity_correlation = pearson_pairs_reliable(&sleep_productivity_pairs);
         let sleep_productivity_pairs_count =
             u32::try_from(sleep_productivity_pairs.len()).unwrap_or(u32::MAX);
         let sleep_correlation_confidence = correlation_confidence(sleep_productivity_pairs.len())
@@ -370,14 +411,14 @@ impl InsightsService {
 
         let mood_pairs: Vec<(f64, f64)> = daily
             .iter()
-            .filter(|day| day.has_data)
+            .filter(|day| complete_day(day))
             .filter_map(|day| day.mood.map(|mood| (f64::from(mood), day.score)))
             .collect();
         let mood_productivity_pairs_count = u32::try_from(mood_pairs.len()).unwrap_or(u32::MAX);
-        let mood_productivity_correlation = pearson_pairs(&mood_pairs);
+        let mood_productivity_correlation = pearson_pairs_reliable(&mood_pairs);
 
         let mut weekday_scores: [Vec<f64>; 7] = std::array::from_fn(|_| Vec::new());
-        for day in daily.iter().filter(|day| day.has_data) {
+        for day in daily.iter().filter(|day| complete_day(day)) {
             let index = DayOfWeek::from_chrono(day.date.weekday()).index();
             weekday_scores[index].push(day.score);
         }
@@ -396,7 +437,7 @@ impl InsightsService {
 
         let mut year_activity = Vec::new();
         if let Ok(year_range) = DateRange::new(today - chrono::Days::new(364), today) {
-            let year = RangeAggregate::load(&self.reads, year_range)?;
+            let year = RangeAggregate::load_at(&self.reads, year_range, today)?;
             for date in year_range.iter_dates() {
                 let summary = year.summary(date);
                 let level = if summary.due_habits == 0 {
@@ -471,6 +512,7 @@ impl InsightsService {
             time,
             average_productivity: productivity_average,
             sleep_productivity_correlation,
+            sleep_productivity_pairs: sleep_productivity_pairs.len(),
             journal_days,
             period_days: u32::try_from(range.days()).unwrap_or(u32::MAX),
         });
@@ -573,29 +615,25 @@ impl InsightsService {
 
         let mut completed_entries = 0_u32;
         let mut best_streak = 0_u32;
+        let global_pause = global_pause_from_reads(&self.reads);
         if let Some(range) = all_range(earliest) {
-            let entries = self.reads.habit_entries.list_between(range)?;
-            completed_entries =
-                u32::try_from(entries.iter().filter(|entry| entry.completed).count())
-                    .unwrap_or(u32::MAX);
             for habit in &habits {
-                let dates: BTreeSet<NaiveDate> = entries
-                    .iter()
-                    .filter(|entry| entry.habit_id == habit.id && entry.completed)
-                    .map(|entry| entry.date)
-                    .collect();
-                let skipped: BTreeSet<NaiveDate> = entries
-                    .iter()
-                    .filter(|entry| entry.habit_id == habit.id && entry.skipped)
-                    .map(|entry| entry.date)
-                    .collect();
-                if !dates.is_empty() {
-                    let summary = habit.streak(&dates, &skipped, today, week_start);
-                    // "7 дней подряд" counts day-based streaks only; weekly
-                    // quotas have their own unit and must not unlock it.
-                    if summary.unit == Some(habits_domain::streak::StreakUnit::Days) {
-                        best_streak = best_streak.max(summary.longest);
-                    }
+                let history = self.reads.habit_entries.list_for_habit(habit.id)?;
+                let versions = self.reads.habits.schedule_versions(habit.id)?;
+                let stats = compute_habit_stats(
+                    habit,
+                    &history,
+                    range,
+                    today,
+                    week_start,
+                    &versions,
+                    global_pause,
+                );
+                completed_entries = completed_entries.saturating_add(stats.completed);
+                // "7 дней подряд" counts day-based streaks only; weekly
+                // quotas have their own unit and must not unlock it.
+                if stats.streak_unit == StreakUnit::Days {
+                    best_streak = best_streak.max(stats.longest_streak);
                 }
             }
         }
@@ -609,15 +647,15 @@ impl InsightsService {
             journal_entries = u32::try_from(journal.len()).unwrap_or(u32::MAX);
             let dates: BTreeSet<NaiveDate> = journal.iter().map(|entry| entry.date).collect();
             journal_streak = longest_day_streak(&dates);
-            sleep_nights = u32::try_from(
-                self.reads
-                    .sleep
-                    .list_between(range)?
-                    .iter()
-                    .filter(|record| record.kind == habits_domain::sleep::SleepKind::Night)
-                    .count(),
-            )
-            .unwrap_or(u32::MAX);
+            let night_dates: BTreeSet<NaiveDate> = self
+                .reads
+                .sleep
+                .list_between(range)?
+                .iter()
+                .filter(|record| record.kind == habits_domain::sleep::SleepKind::Night)
+                .map(|record| record.date)
+                .collect();
+            sleep_nights = u32::try_from(night_dates.len()).unwrap_or(u32::MAX);
             useful_minutes = self
                 .reads
                 .time_entries
@@ -625,7 +663,7 @@ impl InsightsService {
                 .iter()
                 .filter(|entry| entry.category == habits_domain::time_entry::TimeCategory::Useful)
                 .map(|entry| entry.minutes.value())
-                .sum();
+                .fold(0_u32, u32::saturating_add);
         } else {
             journal_entries = 0;
             journal_streak = 0;
@@ -646,7 +684,8 @@ impl InsightsService {
 
     /// Lightweight snapshot for the dashboard.
     pub fn day(&self, date: NaiveDate) -> AppResult<DaySnapshot> {
-        let aggregate = RangeAggregate::load(&self.reads, DateRange::single(date))?;
+        let today = self.clock.today();
+        let aggregate = RangeAggregate::load_at(&self.reads, DateRange::single(date), today)?;
         Ok(DaySnapshot {
             date,
             summary: aggregate.summary(date),
@@ -664,7 +703,7 @@ impl InsightsService {
             return Ok(OverallProductivity::default());
         };
         let range = DateRange::new(first_possible, today)?;
-        let aggregate = RangeAggregate::load(&self.reads, range)?;
+        let aggregate = RangeAggregate::load_at(&self.reads, range, today)?;
         let mut scores = Vec::new();
         let mut habit_components = Vec::new();
         let mut time_components = Vec::new();
@@ -701,11 +740,38 @@ impl InsightsService {
     }
 }
 
+fn global_pause_from_reads(reads: &ReadRepositories) -> Option<(NaiveDate, NaiveDate)> {
+    reads
+        .settings
+        .as_ref()
+        .and_then(|settings| settings.load().ok())
+        .and_then(|settings| {
+            settings
+                .global_pause_from
+                .zip(settings.global_pause_until)
+                .filter(|(from, until)| from <= until)
+        })
+}
+
+fn entry_local_date_hour(entry: &HabitEntry) -> (NaiveDate, u32) {
+    if let Some(offset) = entry
+        .timezone_offset_minutes
+        .and_then(|minutes| minutes.checked_mul(60))
+        .and_then(FixedOffset::east_opt)
+    {
+        let local = entry.logged_at.with_timezone(&offset);
+        return (local.date_naive(), local.hour());
+    }
+    let local = entry.logged_at.with_timezone(&chrono::Local);
+    (local.date_naive(), local.hour())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
     use chrono::{FixedOffset, NaiveDate, TimeZone, Utc};
+    use habits_analytics::achievements::AchievementCode;
     use habits_analytics::recommendations::RecommendationCode;
     use habits_domain::habit::{Habit, HabitSchedule};
     use habits_domain::habit_entry::HabitEntry;
@@ -716,8 +782,8 @@ mod tests {
 
     use super::*;
     use crate::test_support::{
-        FakeHabitEntryRepository, FakeHabitRepository, FakeJournalRepository, FakeSleepRepository,
-        FakeTimeEntryRepository, fake_clock,
+        FakeHabitEntryRepository, FakeHabitRepository, FakeJournalRepository,
+        FakeSettingsRepository, FakeSleepRepository, FakeTimeEntryRepository, fake_clock,
     };
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
@@ -1012,5 +1078,284 @@ mod tests {
         let snapshot = service.day(date(2026, 2, 10)).unwrap();
         assert_eq!(snapshot.date, date(2026, 2, 10));
         assert!(!snapshot.productivity.has_data());
+    }
+
+    #[test]
+    fn archived_habit_stays_in_period_stats_and_is_compared_symmetrically() {
+        let habits = Arc::new(FakeHabitRepository::default());
+        let entries = Arc::new(FakeHabitEntryRepository::default());
+        let mut habit = Habit::new(
+            HabitName::new("Бег").unwrap(),
+            HabitSchedule::Daily,
+            TargetAmount::one(),
+            Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap(),
+        )
+        .unwrap();
+        habit.archive(Utc.with_ymd_and_hms(2026, 2, 10, 12, 0, 0).unwrap());
+        habits.habits.lock().unwrap().push(habit.clone());
+        for day in 1..=9 {
+            entries
+                .entries
+                .lock()
+                .unwrap()
+                .push(HabitEntry::log(&habit, date(2026, 2, day), 1.0, "", Utc::now()).unwrap());
+        }
+        let reads = ReadRepositories::new(
+            habits,
+            entries,
+            Arc::new(FakeSleepRepository::default()),
+            Arc::new(FakeTimeEntryRepository::default()),
+            Arc::new(FakeJournalRepository::default()),
+        );
+        let service = InsightsService::new(reads, clock());
+        let range = DateRange::new(date(2026, 2, 1), date(2026, 2, 10)).unwrap();
+        let overview = service.overview(range, DayOfWeek::Monday).unwrap();
+        assert_eq!(overview.active_habits, 0);
+        assert_eq!(overview.habit_stats.len(), 1);
+        assert_eq!(overview.habit_stats[0].completed, 9);
+        assert!((overview.habit_stats[0].expected_completions - 9.0).abs() < 1e-9);
+        assert_eq!(overview.completed_entries, 9);
+        assert_eq!(overview.previous_expected_entries, 10.0);
+    }
+
+    #[test]
+    fn pause_range_does_not_retroactively_erase_history() {
+        let habits = Arc::new(FakeHabitRepository::default());
+        let entries = Arc::new(FakeHabitEntryRepository::default());
+        let mut habit = Habit::new(
+            HabitName::new("Чтение").unwrap(),
+            HabitSchedule::Daily,
+            TargetAmount::one(),
+            Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap(),
+        )
+        .unwrap();
+        habit.set_pause_range(Some(date(2026, 2, 10)), Some(date(2026, 2, 20)));
+        habits.habits.lock().unwrap().push(habit.clone());
+        for day in 1..=9 {
+            entries
+                .entries
+                .lock()
+                .unwrap()
+                .push(HabitEntry::log(&habit, date(2026, 2, day), 1.0, "", Utc::now()).unwrap());
+        }
+        let reads = ReadRepositories::new(
+            habits,
+            entries,
+            Arc::new(FakeSleepRepository::default()),
+            Arc::new(FakeTimeEntryRepository::default()),
+            Arc::new(FakeJournalRepository::default()),
+        );
+        let service = InsightsService::new(reads, clock());
+        let range = DateRange::new(date(2026, 1, 1), date(2026, 2, 10)).unwrap();
+        let overview = service.overview(range, DayOfWeek::Monday).unwrap();
+        assert_eq!(overview.habit_stats[0].completed, 9);
+        assert_eq!(overview.habit_stats[0].current_streak, 9);
+        let snapshot = service.day(date(2026, 2, 5)).unwrap();
+        assert_eq!(snapshot.summary.due_habits, 1);
+        assert_eq!(snapshot.summary.completed_habits, 1);
+        let paused = service.day(date(2026, 2, 10)).unwrap();
+        assert_eq!(paused.summary.due_habits, 0);
+    }
+
+    #[test]
+    fn time_of_day_uses_stored_offset_not_current_device_timezone() {
+        let habits = Arc::new(FakeHabitRepository::default());
+        let entries = Arc::new(FakeHabitEntryRepository::default());
+        let habit = Habit::new(
+            HabitName::new("Зарядка").unwrap(),
+            HabitSchedule::Daily,
+            TargetAmount::one(),
+            Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap(),
+        )
+        .unwrap();
+        habits.habits.lock().unwrap().push(habit.clone());
+        let mut entry = HabitEntry::log(
+            &habit,
+            date(2026, 2, 1),
+            1.0,
+            "",
+            Utc.with_ymd_and_hms(2026, 2, 1, 7, 0, 0).unwrap(),
+        )
+        .unwrap();
+        entry.timezone_offset_minutes = Some(180);
+        entries.entries.lock().unwrap().push(entry);
+        let reads = ReadRepositories::new(
+            habits,
+            entries,
+            Arc::new(FakeSleepRepository::default()),
+            Arc::new(FakeTimeEntryRepository::default()),
+            Arc::new(FakeJournalRepository::default()),
+        );
+        let service = InsightsService::new(reads, clock());
+        let overview = service
+            .overview(
+                DateRange::new(date(2026, 2, 1), date(2026, 2, 1)).unwrap(),
+                DayOfWeek::Monday,
+            )
+            .unwrap();
+        let best = overview.best_time_of_day.expect("time of day");
+        assert_eq!(best.slot, "morning");
+        assert_eq!(best.completions, 1);
+    }
+
+    #[test]
+    fn sleep_correlation_needs_pairs_and_non_sleep_productivity() {
+        let sleeps = Arc::new(FakeSleepRepository::default());
+        let offset = FixedOffset::east_opt(3 * 3600).unwrap();
+        for day in 1..=14 {
+            let date_value = date(2026, 2, day);
+            let wake = offset.with_ymd_and_hms(2026, 2, day, 7, 0, 0).unwrap();
+            let bed = wake - chrono::Duration::minutes(420 + i64::from(day) * 5);
+            sleeps.records.lock().unwrap().push(
+                SleepRecord::new(
+                    date_value,
+                    SleepKind::Night,
+                    bed,
+                    wake,
+                    Rating::new(4).unwrap(),
+                    "",
+                )
+                .unwrap(),
+            );
+        }
+        let reads = ReadRepositories::new(
+            Arc::new(FakeHabitRepository::default()),
+            Arc::new(FakeHabitEntryRepository::default()),
+            sleeps,
+            Arc::new(FakeTimeEntryRepository::default()),
+            Arc::new(FakeJournalRepository::default()),
+        );
+        let service = InsightsService::new(reads, clock());
+        let overview = service
+            .overview(
+                DateRange::new(date(2026, 2, 1), date(2026, 2, 14)).unwrap(),
+                DayOfWeek::Monday,
+            )
+            .unwrap();
+        // Without habits/time there is no non-sleep productivity to correlate.
+        assert_eq!(overview.sleep_productivity_pairs, 0);
+        assert!(overview.sleep_productivity_correlation.is_none());
+    }
+
+    #[test]
+    fn productivity_average_and_trend_exclude_in_progress_today() {
+        let habits = Arc::new(FakeHabitRepository::default());
+        let entries = Arc::new(FakeHabitEntryRepository::default());
+        let habit = Habit::new(
+            HabitName::new("Бег").unwrap(),
+            HabitSchedule::Daily,
+            TargetAmount::one(),
+            Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap(),
+        )
+        .unwrap();
+        habits.habits.lock().unwrap().push(habit.clone());
+        for day in 1..=6 {
+            entries
+                .entries
+                .lock()
+                .unwrap()
+                .push(HabitEntry::log(&habit, date(2026, 2, day), 1.0, "", Utc::now()).unwrap());
+        }
+        let reads = ReadRepositories::new(
+            habits,
+            entries,
+            Arc::new(FakeSleepRepository::default()),
+            Arc::new(FakeTimeEntryRepository::default()),
+            Arc::new(FakeJournalRepository::default()),
+        );
+        let service = InsightsService::new(
+            reads,
+            fake_clock(
+                Utc.with_ymd_and_hms(2026, 2, 7, 9, 0, 0).unwrap(),
+                date(2026, 2, 7),
+            ),
+        );
+        let overview = service
+            .overview(
+                DateRange::new(date(2026, 2, 1), date(2026, 2, 7)).unwrap(),
+                DayOfWeek::Monday,
+            )
+            .unwrap();
+        assert!((overview.productivity_average.unwrap() - 100.0).abs() < 1e-9);
+        assert_eq!(
+            overview.productivity_trend.map(|trend| trend.direction),
+            Some(habits_analytics::trend::TrendDirection::Flat)
+        );
+        // Today itself is still present in the daily list as in-progress data.
+        assert_eq!(overview.productivity_by_day.len(), 7);
+        assert_eq!(overview.productivity_by_day[6].score, 0.0);
+    }
+
+    #[test]
+    fn global_pause_setting_is_respected_by_projections() {
+        let habits = Arc::new(FakeHabitRepository::default());
+        let habit = Habit::new(
+            HabitName::new("Бег").unwrap(),
+            HabitSchedule::Daily,
+            TargetAmount::one(),
+            Utc.with_ymd_and_hms(2026, 2, 1, 12, 0, 0).unwrap(),
+        )
+        .unwrap();
+        habits.habits.lock().unwrap().push(habit);
+        let settings = Arc::new(FakeSettingsRepository::default());
+        {
+            let mut value = settings.settings.lock().unwrap();
+            value.global_pause_from = Some(date(2026, 2, 2));
+            value.global_pause_until = Some(date(2026, 2, 3));
+        }
+        let reads = ReadRepositories::new(
+            habits,
+            Arc::new(FakeHabitEntryRepository::default()),
+            Arc::new(FakeSleepRepository::default()),
+            Arc::new(FakeTimeEntryRepository::default()),
+            Arc::new(FakeJournalRepository::default()),
+        )
+        .with_settings(settings);
+        let service = InsightsService::new(reads, clock());
+        let overview = service
+            .overview(
+                DateRange::new(date(2026, 2, 1), date(2026, 2, 4)).unwrap(),
+                DayOfWeek::Monday,
+            )
+            .unwrap();
+        assert_eq!(overview.habit_stats[0].expected_completions, 2.0);
+        assert_eq!(service.day(date(2026, 2, 2)).unwrap().summary.due_habits, 0);
+        assert_eq!(service.day(date(2026, 2, 4)).unwrap().summary.due_habits, 1);
+    }
+
+    #[test]
+    fn negative_habit_clean_days_unlock_day_streak_achievement() {
+        let habits = Arc::new(FakeHabitRepository::default());
+        let mut quit = Habit::new(
+            HabitName::new("Не курить").unwrap(),
+            HabitSchedule::Daily,
+            TargetAmount::one(),
+            Utc.with_ymd_and_hms(2026, 2, 1, 12, 0, 0).unwrap(),
+        )
+        .unwrap();
+        quit.negative = true;
+        habits.habits.lock().unwrap().push(quit);
+        let reads = ReadRepositories::new(
+            habits,
+            Arc::new(FakeHabitEntryRepository::default()),
+            Arc::new(FakeSleepRepository::default()),
+            Arc::new(FakeTimeEntryRepository::default()),
+            Arc::new(FakeJournalRepository::default()),
+        );
+        let service = InsightsService::new(reads, clock());
+        let overview = service
+            .overview(
+                DateRange::new(date(2026, 2, 1), date(2026, 2, 10)).unwrap(),
+                DayOfWeek::Monday,
+            )
+            .unwrap();
+        assert_eq!(overview.habit_stats[0].completed, 9);
+        assert_eq!(overview.habit_stats[0].current_streak, 9);
+        let streak7 = overview
+            .achievements
+            .iter()
+            .find(|item| item.code == AchievementCode::Streak7)
+            .unwrap();
+        assert!(streak7.unlocked);
     }
 }

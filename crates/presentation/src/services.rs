@@ -135,12 +135,13 @@ pub fn build_services(data_dir: PathBuf) -> Result<AppServices, AppError> {
         Arc::clone(&repos.habits),
         Arc::clone(&repos.habit_entries),
         clock.clone(),
-    );
+    )
+    .with_settings(Arc::clone(&repos.settings));
     let sleep = SleepService::new(Arc::clone(&repos.sleep));
     let time = TimeTrackingService::new(Arc::clone(&repos.time_entries), clock.clone());
     let journal = JournalService::new(Arc::clone(&repos.journal), clock.clone());
     let settings = SettingsService::new(Arc::clone(&repos.settings));
-    let calendar = CalendarService::new(reads.clone());
+    let calendar = CalendarService::new(reads.clone()).with_clock(clock.clone());
     let search = SearchService::new(reads.clone(), clock.clone());
     let insights = InsightsService::new(reads, clock.clone());
     let reports = ReportService::new(insights.clone(), Arc::new(FileReportWriter));

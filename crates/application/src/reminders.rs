@@ -5,10 +5,10 @@
 //! Every category is controlled by its own rule (enabled / time / weekdays /
 //! frequency) and disabled modules never produce reminders.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use chrono::{DateTime, FixedOffset, TimeZone as _, Utc};
+use chrono::{DateTime, Datelike as _, FixedOffset, NaiveDate, TimeZone as _, Utc};
 use habits_domain::habit::Habit;
 use habits_domain::ids::{HabitId, NotificationId};
 use habits_domain::notification::{Notification, NotificationKind};
@@ -87,8 +87,21 @@ impl ReminderService {
             return Ok(result);
         }
         let rules = &settings.notifications;
+        let global_pause = settings
+            .global_pause_from
+            .zip(settings.global_pause_until)
+            .filter(|(from, until)| from <= until);
         let habits = self.habits.list(false)?;
         let days = days.clamp(1, 31);
+        let first_day = now_local.date_naive();
+        let entries_end = first_day + chrono::Days::new(u64::from(days));
+        let history = reminder_completions(
+            self.entries.as_ref(),
+            first_day - chrono::Days::new(35),
+            entries_end,
+        )?;
+        let schedules = self.schedule_map(&habits)?;
+        let empty_completed: BTreeSet<NaiveDate> = BTreeSet::new();
         let mut per_day: std::collections::BTreeMap<String, u32> =
             std::collections::BTreeMap::new();
         let push = |item: ScheduledReminder,
@@ -112,7 +125,16 @@ impl ReminderService {
             // ---- habit reminders ------------------------------------------------
             if rules.habit_reminders.active_on(day) {
                 for habit in &habits {
-                    if !habit.is_active_on(day) || !habit.is_due_on(day) {
+                    let versions = schedules.get(&habit.id).map_or(&[][..], Vec::as_slice);
+                    let completed = history.get(&habit.id).unwrap_or(&empty_completed);
+                    if !reminder_due(
+                        habit,
+                        day,
+                        versions,
+                        global_pause,
+                        completed,
+                        settings.week_starts_on,
+                    ) {
                         continue;
                     }
                     let mut times = habit.reminder_times_on(day);
@@ -278,6 +300,64 @@ pub struct ReminderService {
     clock: Arc<dyn Clock>,
 }
 
+fn reminder_completions(
+    entries: &dyn HabitEntryRepository,
+    start: NaiveDate,
+    end: NaiveDate,
+) -> AppResult<BTreeMap<HabitId, BTreeSet<NaiveDate>>> {
+    let mut result: BTreeMap<HabitId, BTreeSet<NaiveDate>> = BTreeMap::new();
+    if start <= end
+        && let Ok(range) = DateRange::new(start, end)
+    {
+        for entry in entries.list_between(range)? {
+            if entry.completed && !entry.skipped {
+                result.entry(entry.habit_id).or_default().insert(entry.date);
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn reminder_due(
+    habit: &Habit,
+    day: NaiveDate,
+    versions: &[habits_domain::habit::HabitScheduleVersion],
+    global_pause: Option<(NaiveDate, NaiveDate)>,
+    completed: &BTreeSet<NaiveDate>,
+    week_start: habits_domain::days::DayOfWeek,
+) -> bool {
+    if !habit.is_active_on(day) || !habit.is_due_on_with(day, versions, global_pause) {
+        return false;
+    }
+    match habit.schedule_on(day, versions) {
+        habits_domain::habit::HabitSchedule::TimesPerWeek { times } => {
+            let since_monday =
+                (day.weekday().num_days_from_monday() + 7 - week_start.index() as u32) % 7;
+            let start = day - chrono::Days::new(u64::from(since_monday));
+            let end = start + chrono::Days::new(6);
+            completed.range(start..=end.min(day)).count() < usize::from(*times)
+        }
+        habits_domain::habit::HabitSchedule::TimesPerMonth { times } => {
+            let start = NaiveDate::from_ymd_opt(day.year(), day.month(), 1).unwrap_or(day);
+            completed.range(start..=day).count() < usize::from(*times)
+        }
+        _ => true,
+    }
+}
+
+impl ReminderService {
+    fn schedule_map(
+        &self,
+        habits: &[Habit],
+    ) -> AppResult<BTreeMap<HabitId, Vec<habits_domain::habit::HabitScheduleVersion>>> {
+        let mut map = BTreeMap::new();
+        for habit in habits {
+            map.insert(habit.id, self.habits.schedule_versions(habit.id)?);
+        }
+        Ok(map)
+    }
+}
+
 fn truncate_chars(value: &str, max: usize) -> String {
     value.chars().take(max).collect()
 }
@@ -345,10 +425,29 @@ impl ReminderService {
                 && existing_today.saturating_add(created_so_far) >= rules.max_per_day
         };
 
+        let global_pause = settings
+            .global_pause_from
+            .zip(settings.global_pause_until)
+            .filter(|(from, until)| from <= until);
         let habits = self.habits.list(false)?;
+        let schedules = self.schedule_map(&habits)?;
+        let history =
+            reminder_completions(self.entries.as_ref(), today - chrono::Days::new(35), today)?;
+        let empty_completed = BTreeSet::new();
         let due_today: Vec<&Habit> = habits
             .iter()
-            .filter(|habit| habit.is_active_on(today) && habit.is_due_on(today))
+            .filter(|habit| {
+                let versions = schedules.get(&habit.id).map_or(&[][..], Vec::as_slice);
+                let completed = history.get(&habit.id).unwrap_or(&empty_completed);
+                reminder_due(
+                    habit,
+                    today,
+                    versions,
+                    global_pause,
+                    completed,
+                    settings.week_starts_on,
+                )
+            })
             .collect();
         let completed: BTreeSet<HabitId> = if due_today.is_empty() {
             BTreeSet::new()

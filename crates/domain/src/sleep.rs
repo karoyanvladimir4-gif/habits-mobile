@@ -120,6 +120,13 @@ impl SleepRecord {
                 "засыпание до 600 мин, пробуждения до 50, бодрствование до 1440 мин".into(),
             ));
         }
+        if u32::from(latency_minutes).saturating_add(u32::from(awakening_minutes))
+            > self.duration_minutes()
+        {
+            return Err(DomainError::InvalidSetting(
+                "засыпание и бодрствование не могут превышать время в постели".into(),
+            ));
+        }
         let mut clean: Vec<String> = Vec::new();
         for factor in factors {
             let factor = factor.trim();
@@ -312,6 +319,8 @@ mod tests {
         assert!(sleep.set_context(0, 51, 0, &[]).is_err());
         let too_many: Vec<String> = (0..11).map(|i| format!("f{i}")).collect();
         assert!(sleep.set_context(0, 0, 0, &too_many).is_err());
+        // Latency + awake time cannot exceed time in bed.
+        assert!(sleep.set_context(500, 0, 60, &[]).is_err());
     }
 
     #[test]

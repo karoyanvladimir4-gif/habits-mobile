@@ -197,7 +197,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1
 
 **Иконка и Android-ресурсы**
 - `crates/presentation/android/res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` и `ic_launcher_foreground.png`
-- `crates/presentation/android/res/values/colors.xml` (цвет фона `#C8CACF`)
+- `crates/presentation/android/res/values/colors.xml` (цвет фона `#2A2A2E`)
 - `assets/habits-icon-256.png`, `docs/icon.png`
 
 **Сборка и документация**

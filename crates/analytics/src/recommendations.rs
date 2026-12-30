@@ -42,8 +42,10 @@ pub struct RecommendationContext {
     pub sleep: SleepStats,
     pub time: TimeDistribution,
     pub average_productivity: Option<f64>,
-    /// Pearson r between sleep duration and productivity per day.
+    /// Pearson r between sleep and productivity per day (only reliable when
+    /// `sleep_productivity_pairs >= MIN_CORRELATION_PAIRS`).
     pub sleep_productivity_correlation: Option<f64>,
+    pub sleep_productivity_pairs: usize,
     pub journal_days: u32,
     pub period_days: u32,
 }
@@ -51,6 +53,8 @@ pub struct RecommendationContext {
 const SHORT_SLEEP_MINUTES: f64 = 7.0 * 60.0;
 const LONG_SLEEP_MINUTES: f64 = 9.5 * 60.0;
 const IRREGULAR_SLEEP_STDDEV: f64 = 90.0;
+const MIN_SLEEP_NIGHTS_FOR_RECOMMENDATION: u32 = 5;
+const MIN_WASTED_TOTAL_MINUTES: u32 = 300;
 
 /// Returns at most six recommendations, most important first.
 #[must_use]
@@ -66,7 +70,9 @@ pub fn recommendations(context: &RecommendationContext) -> Vec<Recommendation> {
         });
     }
 
-    if let Some(average) = context.sleep.average_duration_minutes {
+    if context.sleep.nights >= MIN_SLEEP_NIGHTS_FOR_RECOMMENDATION
+        && let Some(average) = context.sleep.average_actual_duration_minutes
+    {
         if average < SHORT_SLEEP_MINUTES {
             result.push(Recommendation {
                 code: RecommendationCode::ShortSleep,
@@ -84,18 +90,27 @@ pub fn recommendations(context: &RecommendationContext) -> Vec<Recommendation> {
         }
     }
 
-    if let Some(stddev) = context.sleep.bedtime_stddev_minutes
-        && stddev > IRREGULAR_SLEEP_STDDEV
-    {
-        result.push(Recommendation {
-            code: RecommendationCode::IrregularSleep,
-            priority: 4,
-            subject: None,
-            value: Some(stddev),
-        });
+    if context.sleep.nights >= MIN_SLEEP_NIGHTS_FOR_RECOMMENDATION {
+        let bed = context.sleep.bedtime_stddev_minutes.unwrap_or(0.0);
+        let wake = context.sleep.wake_stddev_minutes.unwrap_or(0.0);
+        let spread = bed.max(wake);
+        let inconsistent = context
+            .sleep
+            .consistency_score
+            .is_some_and(|score| score < 50.0);
+        if spread > IRREGULAR_SLEEP_STDDEV || inconsistent {
+            result.push(Recommendation {
+                code: RecommendationCode::IrregularSleep,
+                priority: 4,
+                subject: None,
+                value: Some(spread),
+            });
+        }
     }
 
-    if let Some(r) = context.sleep_productivity_correlation
+    if context.sleep_productivity_pairs >= crate::correlation::MIN_CORRELATION_PAIRS
+        && let Some(r) = context.sleep_productivity_correlation
+        && r.is_finite()
         && r.abs() >= 0.3
     {
         result.push(Recommendation {
@@ -120,7 +135,10 @@ pub fn recommendations(context: &RecommendationContext) -> Vec<Recommendation> {
         });
     }
 
-    if context.time.total_minutes >= 60 && context.time.wasted_ratio() > 0.3 {
+    if context.period_days >= 7
+        && context.time.total_minutes >= MIN_WASTED_TOTAL_MINUTES
+        && context.time.wasted_ratio() > 0.3
+    {
         result.push(Recommendation {
             code: RecommendationCode::HighWastedTime,
             priority: 3,
@@ -188,6 +206,7 @@ mod tests {
             time: time_distribution(&[]),
             average_productivity: Some(80.0),
             sleep_productivity_correlation: None,
+            sleep_productivity_pairs: 0,
             journal_days: 5,
             period_days: 14,
         }
@@ -211,18 +230,19 @@ mod tests {
     fn short_sleep_is_reported() {
         let context = RecommendationContext {
             sleep: SleepStats {
-                nights: 3,
+                nights: 5,
                 naps: 0,
                 average_duration_minutes: Some(360.0),
                 median_duration_minutes: Some(360.0),
+                average_time_in_bed_minutes: Some(375.0),
                 average_quality: Some(3.0),
                 bedtime_mean_minutes: Some(60.0),
                 bedtime_stddev_minutes: Some(20.0),
                 wake_mean_minutes: Some(7.0 * 60.0),
                 wake_stddev_minutes: Some(20.0),
                 consistency_score: Some(80.0),
-                average_actual_duration_minutes: Some(345.0),
-                average_efficiency_percent: Some(92.0),
+                average_actual_duration_minutes: Some(360.0),
+                average_efficiency_percent: Some(96.0),
                 average_latency_minutes: Some(15.0),
                 total_awakenings: 1,
             },
@@ -293,5 +313,61 @@ mod tests {
                 .windows(2)
                 .all(|pair| pair[0].priority >= pair[1].priority)
         );
+    }
+
+    #[test]
+    fn tiny_sleep_samples_do_not_produce_recommendations() {
+        let mut context = base_context();
+        context.sleep.nights = 1;
+        context.sleep.average_actual_duration_minutes = Some(240.0);
+        let result = recommendations(&context);
+        assert!(!codes(&result).contains(&RecommendationCode::ShortSleep));
+        context.sleep.nights = 2;
+        context.sleep.bedtime_stddev_minutes = Some(300.0);
+        let result = recommendations(&context);
+        assert!(!codes(&result).contains(&RecommendationCode::IrregularSleep));
+    }
+
+    #[test]
+    fn irregular_wake_or_low_consistency_triggers_irregular_sleep() {
+        let mut context = base_context();
+        context.sleep.nights = 7;
+        context.sleep.bedtime_stddev_minutes = Some(5.0);
+        context.sleep.wake_stddev_minutes = Some(150.0);
+        context.sleep.consistency_score = Some(43.0);
+        assert!(codes(&recommendations(&context)).contains(&RecommendationCode::IrregularSleep));
+    }
+
+    #[test]
+    fn correlation_recommendation_requires_min_pairs_and_high_waste_requires_volume() {
+        let mut context = base_context();
+        context.sleep_productivity_correlation = Some(0.9);
+        context.sleep_productivity_pairs = 3;
+        assert!(
+            !codes(&recommendations(&context)).contains(&RecommendationCode::SleepProductivityLink)
+        );
+        context.sleep_productivity_pairs = 14;
+        assert!(
+            codes(&recommendations(&context)).contains(&RecommendationCode::SleepProductivityLink)
+        );
+
+        context.time = time_distribution(&[{
+            habits_domain::time_entry::TimeEntry::new(
+                date(2026, 2, 1),
+                habits_domain::time_entry::TimeCategory::Wasted,
+                "Лента",
+                habits_domain::values::Minutes::new(31).unwrap(),
+                "",
+                Utc::now(),
+            )
+            .unwrap()
+        }]);
+        context.time.useful_minutes = 29;
+        context.time.total_minutes = 60;
+        context.time.entries = 2;
+        assert!(!codes(&recommendations(&context)).contains(&RecommendationCode::HighWastedTime));
+        context.time.total_minutes = 300;
+        context.time.wasted_minutes = 180;
+        assert!(codes(&recommendations(&context)).contains(&RecommendationCode::HighWastedTime));
     }
 }

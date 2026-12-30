@@ -560,10 +560,14 @@ impl AppController {
                 }
                 // A timer started from a habit completes it automatically.
                 if let Some(habit_id) = timer.habit_id
-                    && let Err(error) = self
-                        .services
-                        .habits
-                        .log_habit(habit_id, timer.date, None, "")
+                    && let Err(error) = self.services.habits.log_habit_detailed(
+                        habit_id,
+                        timer.date,
+                        None,
+                        "",
+                        None,
+                        Some(self.habit_offset_minutes()),
+                    )
                 {
                     tracing::warn!(%error, "timer could not complete linked habit");
                 }
@@ -915,35 +919,22 @@ impl AppController {
     /// masthead: for each of the last seven days, how many scheduled habits
     /// were completed out of how many were due.
     pub(super) fn refresh_week_pulse(&self, ui: &AppWindow, today: NaiveDate) {
-        let habits = self.services.habits.list_habits(false).unwrap_or_default();
         let start = today - Days::new(6);
-        let entries = habits_domain::range::DateRange::new(start, today)
-            .ok()
-            .and_then(|range| self.services.repos.habit_entries.list_between(range).ok())
-            .unwrap_or_default();
-        let active_ids: std::collections::BTreeSet<HabitId> =
-            habits.iter().map(|habit| habit.id).collect();
         let mut pulses = Vec::with_capacity(7);
-        for offset in 0..7_u64 {
-            let Some(day) = start.checked_add_days(Days::new(offset)) else {
-                continue;
-            };
-            let total = habits
-                .iter()
-                .filter(|habit| habit.is_active_on(day) && habit.is_due_on(day))
-                .count();
-            let done = entries
-                .iter()
-                .filter(|entry| {
-                    entry.date == day && entry.completed && active_ids.contains(&entry.habit_id)
-                })
-                .count();
-            pulses.push(DayPulse {
-                weekday: i32::try_from(day.weekday().num_days_from_monday()).unwrap_or(0),
-                done: i32::try_from(done.min(total)).unwrap_or(0),
-                total: i32::try_from(total).unwrap_or(0),
-                is_today: day == today,
-            });
+        if let Ok(range) = habits_domain::range::DateRange::new(start, today)
+            && let Ok(calendar) = self.services.calendar.range(range)
+        {
+            for day in &calendar.days {
+                let summary = day.summary;
+                let total = summary.due_habits;
+                let done = summary.completed_habits.min(total);
+                pulses.push(DayPulse {
+                    weekday: i32::try_from(day.date.weekday().num_days_from_monday()).unwrap_or(0),
+                    done: i32::try_from(done).unwrap_or(0),
+                    total: i32::try_from(total).unwrap_or(0),
+                    is_today: day.date == today,
+                });
+            }
         }
         ui.global::<AppState>()
             .set_week_pulse(ModelRc::new(VecModel::from(pulses)));
@@ -974,6 +965,11 @@ impl AppController {
     pub(super) fn local_now(&self) -> DateTime<FixedOffset> {
         let offset = self.state.borrow().settings.timezone_offset_minutes;
         self.local_now_with_offset(offset)
+    }
+
+    /// Offset in minutes to persist on habit entries for time-of-day analytics.
+    pub(super) fn habit_offset_minutes(&self) -> i32 {
+        self.local_now().offset().local_minus_utc() / 60
     }
 
     pub(super) fn week_start(&self) -> DayOfWeek {

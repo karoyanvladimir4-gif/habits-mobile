@@ -331,6 +331,31 @@ fn buckets(values: &[f64], max_points: usize) -> Vec<f64> {
         .collect()
 }
 
+/// Bucket an optional series; a bucket with no observations stays `None`
+/// (a gap), while a real zero remains `Some(0.0)`.
+fn buckets_opt(values: &[Option<f64>], max_points: usize) -> Vec<Option<f64>> {
+    if values.len() <= max_points || max_points == 0 {
+        return values.to_vec();
+    }
+    let size = values.len().div_ceil(max_points);
+    values
+        .chunks(size)
+        .map(|chunk| {
+            let present: Vec<f64> = chunk
+                .iter()
+                .flatten()
+                .copied()
+                .filter(|value| value.is_finite())
+                .collect();
+            if present.is_empty() {
+                None
+            } else {
+                Some(avg(&present))
+            }
+        })
+        .collect()
+}
+
 fn to_model(values: &[(f64, Color)]) -> ModelRc<ChartBar> {
     let bars: Vec<ChartBar> = values
         .iter()
@@ -338,6 +363,20 @@ fn to_model(values: &[(f64, Color)]) -> ModelRc<ChartBar> {
             label: SharedString::new(),
             value: clamp_pct(*value),
             color: *color,
+            missing: false,
+        })
+        .collect();
+    ModelRc::new(VecModel::from(bars))
+}
+
+fn to_model_opt(values: &[(Option<f64>, Color)]) -> ModelRc<ChartBar> {
+    let bars: Vec<ChartBar> = values
+        .iter()
+        .map(|(value, color)| ChartBar {
+            label: SharedString::new(),
+            value: value.map_or(0, clamp_pct),
+            color: *color,
+            missing: value.is_none(),
         })
         .collect();
     ModelRc::new(VecModel::from(bars))
@@ -349,6 +388,39 @@ fn series(values: &[f64], color: Color) -> ModelRc<ChartBar> {
         .map(|value| (value, color))
         .collect();
     to_model(&pairs)
+}
+
+fn series_opt(values: &[Option<f64>], color: Color) -> ModelRc<ChartBar> {
+    let pairs: Vec<(Option<f64>, Color)> = buckets_opt(values, MAX_POINTS)
+        .into_iter()
+        .map(|value| (value, color))
+        .collect();
+    to_model_opt(&pairs)
+}
+
+fn observed_avg(values: &[Option<f64>]) -> Option<f64> {
+    let present: Vec<f64> = values
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|value| value.is_finite())
+        .collect();
+    if present.is_empty() {
+        None
+    } else {
+        Some(avg(&present))
+    }
+}
+
+fn observed_max(values: &[Option<f64>]) -> Option<f64> {
+    values
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|value| value.is_finite())
+        .fold(None, |best: Option<f64>, value| {
+            Some(best.map_or(value, |current| current.max(value)))
+        })
 }
 
 fn cumulative(values: &[f64]) -> Vec<f64> {
@@ -383,19 +455,35 @@ fn sum_of(values: &[f64]) -> f64 {
     values.iter().copied().sum()
 }
 
-/// `Option` series helpers: missing days are gaps, not zeros.
+/// `Option` series helpers: missing days stay gaps, not zeros.
 fn plain(values: &[Option<f64>]) -> Vec<f64> {
     values.iter().map(|value| value.unwrap_or(0.0)).collect()
 }
 
-/// Rolling mean over the trailing `window` days, skipping gaps.
-fn rolling_avg(values: &[Option<f64>], window: usize) -> Vec<f64> {
-    let mut out = Vec::with_capacity(values.len());
+/// Rolling mean over the trailing `window` days. Returns a gap until enough
+/// observations (at least `min_observations`) are present in the window, so a
+/// single day of data cannot masquerade as a stable 7-day average.
+fn rolling_avg_opt(
+    values: &[Option<f64>],
+    window: usize,
+    min_observations: usize,
+) -> Vec<Option<f64>> {
     let window = window.max(1);
+    let minimum = min_observations.clamp(1, window);
+    let mut out = Vec::with_capacity(values.len());
     for index in 0..values.len() {
         let start = index.saturating_sub(window - 1);
-        let slice: Vec<f64> = values[start..=index].iter().flatten().copied().collect();
-        out.push(avg(&slice));
+        let slice: Vec<f64> = values[start..=index]
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|value| value.is_finite())
+            .collect();
+        if slice.len() < minimum {
+            out.push(None);
+        } else {
+            out.push(Some(avg(&slice)));
+        }
     }
     out
 }
@@ -450,15 +538,40 @@ fn by_month(daily: &[DailyProductivity], values: &[Option<f64>]) -> Vec<f64> {
         .collect()
 }
 
-/// Mean per weekday (Monday first) over the days that have a value.
-fn by_weekday(daily: &[DailyProductivity], values: &[Option<f64>]) -> Vec<f64> {
+/// Mean per weekday (Monday first) with weekdays without observations as gaps.
+fn by_weekday_opt(daily: &[DailyProductivity], values: &[Option<f64>]) -> Vec<Option<f64>> {
     let mut buckets: [Vec<f64>; 7] = std::array::from_fn(|_| Vec::new());
     for (day, value) in daily.iter().zip(values) {
-        if let Some(value) = value {
+        if let Some(value) = value
+            && value.is_finite()
+        {
             buckets[day.date.weekday().num_days_from_monday() as usize].push(*value);
         }
     }
-    buckets.iter().map(|values| avg(values)).collect()
+    buckets
+        .iter()
+        .map(|values| {
+            if values.is_empty() {
+                None
+            } else {
+                Some(avg(values))
+            }
+        })
+        .collect()
+}
+
+fn scaled_opt_chart(raw: &[Option<f64>], color: Color) -> (ModelRc<ChartBar>, String) {
+    let max = observed_max(raw).unwrap_or(0.0).max(1.0);
+    let scaled: Vec<Option<f64>> = raw
+        .iter()
+        .map(|value| value.map(|value| value / max * 100.0))
+        .collect();
+    let shown = buckets_opt(raw, MAX_POINTS);
+    let caption = match (observed_avg(&shown), observed_max(&shown)) {
+        (Some(average), Some(maximum)) => format!("avg {average:.0} / max {maximum:.0}"),
+        _ => "нет данных".to_owned(),
+    };
+    (series_opt(&scaled, color), caption)
 }
 
 /// Bars normalised to the maximum value; caption shows raw average and maximum.
@@ -481,6 +594,18 @@ fn percent_chart(values: &[f64], color: Color) -> (ModelRc<ChartBar>, String) {
     )
 }
 
+fn percent_opt_chart(values: &[Option<f64>], color: Color) -> (ModelRc<ChartBar>, String) {
+    let shown = buckets_opt(values, MAX_POINTS);
+    let caption = match (observed_avg(&shown), observed_max(&shown)) {
+        (Some(average), Some(max)) => {
+            let count = shown.iter().flatten().count();
+            format!("avg {average:.0}% / max {max:.0}% · точек: {count}")
+        }
+        _ => "нет данных".to_owned(),
+    };
+    (series_opt(values, color), caption)
+}
+
 /// 0..100 score series (focus-like): no percent sign in the caption.
 fn score_chart(values: &[f64], color: Color) -> (ModelRc<ChartBar>, String) {
     let shown = buckets(values, MAX_POINTS);
@@ -490,28 +615,40 @@ fn score_chart(values: &[f64], color: Color) -> (ModelRc<ChartBar>, String) {
     )
 }
 
-fn rolling_chart(values: &[f64], color: Color, percent: bool) -> (ModelRc<ChartBar>, String) {
-    let shown = buckets(values, MAX_POINTS);
+fn score_opt_chart(values: &[Option<f64>], color: Color) -> (ModelRc<ChartBar>, String) {
+    let shown = buckets_opt(values, MAX_POINTS);
+    let caption = match (observed_avg(&shown), observed_max(&shown)) {
+        (Some(average), Some(max)) => {
+            let count = shown.iter().flatten().count();
+            format!("avg {average:.0} / max {max:.0} · точек: {count}")
+        }
+        _ => "нет данных".to_owned(),
+    };
+    (series_opt(values, color), caption)
+}
+
+fn rolling_opt_chart(
+    values: &[Option<f64>],
+    color: Color,
+    percent: bool,
+) -> (ModelRc<ChartBar>, String) {
+    let shown = buckets_opt(values, MAX_POINTS);
     let suffix = if percent { "%" } else { "" };
-    (
-        series(values, color),
-        format!("avg {:.0}{suffix}", avg(&shown)),
-    )
+    let caption = observed_avg(&shown).map_or_else(
+        || "нет данных".to_owned(),
+        |average| format!("avg {average:.0}{suffix}"),
+    );
+    (series_opt(values, color), caption)
 }
 
 /// Five-point diary rating (mood/energy) mapped to 0..100.
-fn rating_chart(values: &[f64], color: Color) -> (ModelRc<ChartBar>, String) {
-    let present: Vec<f64> = values
-        .iter()
-        .copied()
-        .filter(|value| *value > 0.0)
-        .collect();
-    let caption = if present.is_empty() {
-        "avg — / 5".to_owned()
-    } else {
-        format!("avg {:.1} / 5", avg(&present) / 20.0)
+fn rating_opt_chart(values: &[Option<f64>], color: Color) -> (ModelRc<ChartBar>, String) {
+    let shown = buckets_opt(values, MAX_POINTS);
+    let caption = match observed_avg(&shown) {
+        Some(average) => format!("avg {:.1} / 5", average / 20.0),
+        None => "avg — / 5".to_owned(),
     };
-    (series(values, color), caption)
+    (series_opt(values, color), caption)
 }
 
 /// Empty or tiny series are still valid; an unknown id falls back to zeros.
@@ -537,7 +674,6 @@ fn build_series(
                 .then(|| f64::from(day.completed_habits) / f64::from(day.due_habits) * 100.0)
         })
         .collect();
-    let habits_pct = plain(&habits_opt);
     let completed: Vec<f64> = daily
         .iter()
         .map(|day| f64::from(day.completed_habits))
@@ -550,7 +686,6 @@ fn build_series(
                 .map(|minutes| f64::from(minutes) / 720.0 * 100.0)
         })
         .collect();
-    let sleep_pct = plain(&sleep_opt);
     let useful: Vec<f64> = daily
         .iter()
         .map(|day| f64::from(day.useful_minutes))
@@ -584,66 +719,55 @@ fn build_series(
         .iter()
         .map(|day| if day.has_journal { 100.0 } else { 0.0 })
         .collect();
-    let journal_opt: Vec<Option<f64>> = daily
-        .iter()
-        .map(|day| day.has_journal.then_some(100.0))
-        .collect();
     let mood_opt: Vec<Option<f64>> = daily
         .iter()
         .map(|day| day.mood.map(|mood| f64::from(mood) / 5.0 * 100.0))
         .collect();
-    let mood = plain(&mood_opt);
     let energy_opt: Vec<Option<f64>> = daily
         .iter()
         .map(|day| day.energy.map(|energy| f64::from(energy) / 5.0 * 100.0))
         .collect();
-    let energy = plain(&energy_opt);
     let habit_comp_opt: Vec<Option<f64>> = daily.iter().map(|day| day.habit_component).collect();
     let time_comp_opt: Vec<Option<f64>> = daily.iter().map(|day| day.time_component).collect();
     let sleep_comp_opt: Vec<Option<f64>> = daily.iter().map(|day| day.sleep_component).collect();
 
     match id {
         // ---- Focus --------------------------------------------------------
-        "focus_day" => score_chart(&focus, palette.accent),
-        "focus_rolling" => rolling_chart(&rolling_avg(&focus_opt, 7), palette.accent, false),
+        "focus_day" => score_opt_chart(&focus_opt, palette.accent),
+        "focus_rolling" => {
+            rolling_opt_chart(&rolling_avg_opt(&focus_opt, 7, 3), palette.accent, false)
+        }
         "focus_cum" => (
             series(&cumulative(&focus), palette.indigo),
             format!("sum {:.0}", sum_of(&focus)),
         ),
         "focus_week" => score_chart(&by_week(daily, &focus_opt), palette.accent),
         "focus_month" => score_chart(&by_month(daily, &focus_opt), palette.accent),
-        "focus_weekday" => score_chart(&by_weekday(daily, &focus_opt), palette.accent),
-        "focus_habit_comp" => percent_chart(&plain(&habit_comp_opt), palette.accent),
-        "focus_time_comp" => percent_chart(&plain(&time_comp_opt), palette.warning),
-        "focus_sleep_comp" => percent_chart(&plain(&sleep_comp_opt), palette.indigo),
+        "focus_weekday" => score_opt_chart(&by_weekday_opt(daily, &focus_opt), palette.accent),
+        "focus_habit_comp" => percent_opt_chart(&habit_comp_opt, palette.accent),
+        "focus_time_comp" => percent_opt_chart(&time_comp_opt, palette.warning),
+        "focus_sleep_comp" => percent_opt_chart(&sleep_comp_opt, palette.indigo),
         "focus_components" => {
-            let components: Vec<(f64, Color)> = vec![
-                (
-                    overview.habit_component_average.unwrap_or(0.0),
-                    palette.accent,
-                ),
-                (
-                    overview.time_component_average.unwrap_or(0.0),
-                    palette.warning,
-                ),
-                (
-                    overview.sleep_component_average.unwrap_or(0.0),
-                    palette.indigo,
-                ),
+            let components: Vec<(Option<f64>, Color)> = vec![
+                (overview.habit_component_average, palette.accent),
+                (overview.time_component_average, palette.warning),
+                (overview.sleep_component_average, palette.indigo),
             ];
+            let label =
+                |value: Option<f64>| value.map_or_else(|| "—".to_owned(), |v| format!("{v:.0}%"));
             (
-                to_model(&components),
+                to_model_opt(&components),
                 format!(
-                    "{:.0}% / {:.0}% / {:.0}%",
-                    overview.habit_component_average.unwrap_or(0.0),
-                    overview.time_component_average.unwrap_or(0.0),
-                    overview.sleep_component_average.unwrap_or(0.0)
+                    "{} / {} / {}",
+                    label(overview.habit_component_average),
+                    label(overview.time_component_average),
+                    label(overview.sleep_component_average)
                 ),
             )
         }
 
         // ---- Habits -------------------------------------------------------
-        "habits_day" => percent_chart(&habits_pct, palette.green),
+        "habits_day" => percent_opt_chart(&habits_opt, palette.green),
         "habits_cum" => (
             series(&cumulative(&completed), palette.good),
             format!("sum {:.0}", sum_of(&completed)),
@@ -651,30 +775,8 @@ fn build_series(
         "habits_completed" => scaled_chart(&completed, palette.green),
         "habits_due" => scaled_chart(&due, palette.indigo),
         "habits_week" => percent_chart(&by_week(daily, &habits_opt), palette.green),
-        "habits_month" => {
-            let mut months: BTreeMap<i32, (f64, u32)> = BTreeMap::new();
-            for day in &overview.year_activity {
-                if day.level <= 0 {
-                    continue;
-                }
-                let key = day.date.year() * 12 + i32::try_from(day.date.month0()).unwrap_or(0);
-                let entry = months.entry(key).or_insert((0.0, 0));
-                entry.0 += f64::from(day.level) / 3.0 * 100.0;
-                entry.1 += 1;
-            }
-            let monthly: Vec<f64> = months
-                .values()
-                .map(|(sum, count)| {
-                    if *count > 0 {
-                        sum / f64::from(*count)
-                    } else {
-                        0.0
-                    }
-                })
-                .collect();
-            percent_chart(&monthly, palette.green)
-        }
-        "habits_weekday" => percent_chart(&by_weekday(daily, &habits_opt), palette.green),
+        "habits_month" => percent_chart(&by_month(daily, &habits_opt), palette.green),
+        "habits_weekday" => percent_opt_chart(&by_weekday_opt(daily, &habits_opt), palette.green),
         "habit_rate" => {
             let rates: Vec<f64> = overview
                 .habit_stats
@@ -764,9 +866,9 @@ fn build_series(
         }
 
         // ---- Sleep --------------------------------------------------------
-        "sleep_day" => percent_chart(&sleep_pct, palette.indigo),
+        "sleep_day" => percent_opt_chart(&sleep_opt, palette.indigo),
         "sleep_goal" => {
-            let deviation: Vec<(f64, Color)> = daily
+            let deviation: Vec<(Option<f64>, Color)> = daily
                 .iter()
                 .map(|day| match day.sleep_minutes {
                     Some(minutes) => {
@@ -777,9 +879,9 @@ fn build_series(
                         } else {
                             palette.warning
                         };
-                        (diff.min(100.0), color)
+                        (Some(diff.min(100.0)), color)
                     }
-                    None => (0.0, palette.warning),
+                    None => (None, palette.warning),
                 })
                 .collect();
             let in_goal = daily
@@ -793,34 +895,45 @@ fn build_series(
                 .iter()
                 .filter(|day| day.sleep_minutes.is_some())
                 .count();
-            (to_model(&deviation), format!("{in_goal} / {with_sleep}"))
+            (
+                to_model_opt(&deviation),
+                format!("{in_goal} / {with_sleep}"),
+            )
         }
-        "sleep_rolling" => rolling_chart(&rolling_avg(&sleep_opt, 7), palette.indigo, true),
+        "sleep_rolling" => {
+            rolling_opt_chart(&rolling_avg_opt(&sleep_opt, 7, 3), palette.indigo, true)
+        }
         "sleep_week" => percent_chart(&by_week(daily, &sleep_opt), palette.indigo),
-        "sleep_weekday" => percent_chart(&by_weekday(daily, &sleep_opt), palette.indigo),
+        "sleep_weekday" => percent_opt_chart(&by_weekday_opt(daily, &sleep_opt), palette.indigo),
         "sleep_debt" => {
-            let debt: Vec<f64> = daily
+            let debt: Vec<Option<f64>> = daily
                 .iter()
-                .map(|day| match day.sleep_minutes {
-                    Some(minutes) if f64::from(minutes) < goal => {
-                        ((goal - f64::from(minutes)) / goal * 100.0).min(100.0)
-                    }
-                    _ => 0.0,
+                .map(|day| {
+                    day.sleep_minutes.map(|minutes| {
+                        if f64::from(minutes) < goal {
+                            ((goal - f64::from(minutes)) / goal * 100.0).min(100.0)
+                        } else {
+                            0.0
+                        }
+                    })
                 })
                 .collect();
-            percent_chart(&debt, palette.warning)
+            percent_opt_chart(&debt, palette.warning)
         }
         "sleep_surplus" => {
-            let surplus: Vec<f64> = daily
+            let surplus: Vec<Option<f64>> = daily
                 .iter()
-                .map(|day| match day.sleep_minutes {
-                    Some(minutes) if f64::from(minutes) > goal => {
-                        ((f64::from(minutes) - goal) / goal * 100.0).min(100.0)
-                    }
-                    _ => 0.0,
+                .map(|day| {
+                    day.sleep_minutes.map(|minutes| {
+                        if f64::from(minutes) > goal {
+                            ((f64::from(minutes) - goal) / goal * 100.0).min(100.0)
+                        } else {
+                            0.0
+                        }
+                    })
                 })
                 .collect();
-            percent_chart(&surplus, palette.good)
+            percent_opt_chart(&surplus, palette.good)
         }
         "sleep_cum" => {
             let raw: Vec<f64> = daily
@@ -839,38 +952,38 @@ fn build_series(
         "time_neutral" => scaled_chart(&neutral, palette.indigo),
         "time_tracked" => scaled_chart(&tracked, palette.accent),
         "time_useful_share" => {
-            let share: Vec<f64> = daily
+            let share: Vec<Option<f64>> = daily
                 .iter()
                 .map(|day| {
-                    if day.tracked_minutes > 0 {
+                    (day.tracked_minutes > 0).then(|| {
                         f64::from(day.useful_minutes) / f64::from(day.tracked_minutes) * 100.0
-                    } else {
-                        0.0
-                    }
+                    })
                 })
                 .collect();
-            percent_chart(&share, palette.accent)
+            percent_opt_chart(&share, palette.accent)
         }
         "time_wasted_share" => {
-            let share: Vec<f64> = daily
+            let share: Vec<Option<f64>> = daily
                 .iter()
                 .map(|day| {
-                    if day.tracked_minutes > 0 {
+                    (day.tracked_minutes > 0).then(|| {
                         f64::from(day.wasted_minutes) / f64::from(day.tracked_minutes) * 100.0
-                    } else {
-                        0.0
-                    }
+                    })
                 })
                 .collect();
-            percent_chart(&share, palette.warning)
+            percent_opt_chart(&share, palette.warning)
         }
         "time_useful_cum" => (
             series(&cumulative(&useful), palette.accent),
             format!("sum {:.0} min", sum_of(&useful)),
         ),
         "time_useful_week" => scaled_chart(&by_week(daily, &useful_opt), palette.accent),
-        "time_useful_weekday" => scaled_chart(&by_weekday(daily, &useful_opt), palette.accent),
-        "time_tracked_weekday" => scaled_chart(&by_weekday(daily, &tracked_opt), palette.indigo),
+        "time_useful_weekday" => {
+            scaled_opt_chart(&by_weekday_opt(daily, &useful_opt), palette.accent)
+        }
+        "time_tracked_weekday" => {
+            scaled_opt_chart(&by_weekday_opt(daily, &tracked_opt), palette.indigo)
+        }
 
         // ---- Journal ------------------------------------------------------
         "journal_day" => {
@@ -888,39 +1001,19 @@ fn build_series(
             let weekly: Vec<f64> = counts.into_values().collect();
             scaled_chart(&weekly, palette.indigo)
         }
-        "journal_weekday" => percent_chart(&by_weekday(daily, &journal_opt), palette.indigo),
-        "mood_day" => rating_chart(&mood, palette.accent),
-        "mood_rolling" => {
-            let rolling = rolling_avg(&mood_opt, 7);
-            let present: Vec<f64> = rolling
+        "journal_weekday" => {
+            let flag: Vec<Option<f64>> = daily
                 .iter()
-                .copied()
-                .filter(|value| *value > 0.0)
+                .map(|day| Some(if day.has_journal { 100.0 } else { 0.0 }))
                 .collect();
-            let caption = if present.is_empty() {
-                "avg — / 5".to_owned()
-            } else {
-                format!("avg {:.1} / 5", avg(&present) / 20.0)
-            };
-            (series(&rolling, palette.accent), caption)
+            percent_opt_chart(&by_weekday_opt(daily, &flag), palette.indigo)
         }
-        "mood_weekday" => rating_chart(&by_weekday(daily, &mood_opt), palette.accent),
-        "energy_day" => rating_chart(&energy, palette.indigo),
-        "energy_rolling" => {
-            let rolling = rolling_avg(&energy_opt, 7);
-            let present: Vec<f64> = rolling
-                .iter()
-                .copied()
-                .filter(|value| *value > 0.0)
-                .collect();
-            let caption = if present.is_empty() {
-                "avg — / 5".to_owned()
-            } else {
-                format!("avg {:.1} / 5", avg(&present) / 20.0)
-            };
-            (series(&rolling, palette.indigo), caption)
-        }
-        "energy_weekday" => rating_chart(&by_weekday(daily, &energy_opt), palette.indigo),
+        "mood_day" => rating_opt_chart(&mood_opt, palette.accent),
+        "mood_rolling" => rating_opt_chart(&rolling_avg_opt(&mood_opt, 7, 3), palette.accent),
+        "mood_weekday" => rating_opt_chart(&by_weekday_opt(daily, &mood_opt), palette.accent),
+        "energy_day" => rating_opt_chart(&energy_opt, palette.indigo),
+        "energy_rolling" => rating_opt_chart(&rolling_avg_opt(&energy_opt, 7, 3), palette.indigo),
+        "energy_weekday" => rating_opt_chart(&by_weekday_opt(daily, &energy_opt), palette.indigo),
 
         // ---- Achievements -------------------------------------------------
         "achievements" => {
@@ -1182,5 +1275,56 @@ mod tests {
             "count is clamped to 1"
         );
         assert_eq!(visible_indices(20, &[]).len(), 0);
+    }
+
+    fn day(date: NaiveDate, score: f64) -> DailyProductivity {
+        DailyProductivity {
+            date,
+            score,
+            has_data: true,
+            sleep_minutes: None,
+            completed_habits: 0,
+            due_habits: 0,
+            tracked_minutes: 0,
+            useful_minutes: 0,
+            wasted_minutes: 0,
+            mood: None,
+            energy: None,
+            has_journal: false,
+            habit_component: None,
+            time_component: None,
+            sleep_component: None,
+        }
+    }
+
+    #[test]
+    fn optional_buckets_and_rolling_average_keep_gaps_as_none() {
+        let mut values = vec![None; 10];
+        values[2] = Some(100.0);
+        let rolling = rolling_avg_opt(&values, 7, 3);
+        assert!(rolling.iter().all(Option::is_none));
+        values[3] = Some(40.0);
+        values[4] = Some(70.0);
+        let rolling = rolling_avg_opt(&values, 7, 3);
+        assert_eq!(rolling[4], Some(70.0));
+        assert!(rolling[1].is_none());
+
+        let mut long = vec![None; 100];
+        long[10] = Some(80.0);
+        long[60] = Some(20.0);
+        let bucketed = buckets_opt(&long, 10);
+        assert_eq!(bucketed.iter().filter(|value| value.is_some()).count(), 2);
+        assert_eq!(bucketed[1], Some(80.0));
+        assert!(bucketed.iter().any(Option::is_none));
+    }
+
+    #[test]
+    fn weekday_average_marks_weekdays_without_data_as_gaps() {
+        let monday = NaiveDate::from_ymd_opt(2026, 2, 2).unwrap();
+        let days = vec![day(monday, 100.0)];
+        let values = vec![Some(100.0)];
+        let weekdays = by_weekday_opt(&days, &values);
+        assert_eq!(weekdays[0], Some(100.0));
+        assert!(weekdays[1..].iter().all(Option::is_none));
     }
 }

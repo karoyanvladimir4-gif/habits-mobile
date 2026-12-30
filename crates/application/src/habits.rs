@@ -11,7 +11,7 @@ use habits_domain::habit::{
 };
 use habits_domain::habit_entry::{HabitDifficulty, HabitEntry};
 use habits_domain::ids::HabitId;
-use habits_domain::ports::{Clock, HabitEntryRepository, HabitRepository};
+use habits_domain::ports::{Clock, HabitEntryRepository, HabitRepository, SettingsRepository};
 use habits_domain::range::DateRange;
 use habits_domain::streak::StreakUnit;
 use habits_domain::values::{HabitName, TargetAmount};
@@ -203,6 +203,8 @@ fn streak_sets(
     habit: &Habit,
     entries: &[HabitEntry],
     today: NaiveDate,
+    versions: &[habits_domain::habit::HabitScheduleVersion],
+    global_pause: Option<(NaiveDate, NaiveDate)>,
 ) -> (
     BTreeSet<NaiveDate>,
     BTreeSet<NaiveDate>,
@@ -214,24 +216,29 @@ fn streak_sets(
         .map(|entry| entry.date)
         .collect();
     if habit.negative {
-        // A day without a recorded lapse is a clean day; days before the habit
-        // existed are ignored by the streak itself. Today only counts once it
-        // is marked as a clean day.
+        // A day without a recorded lapse is a clean day if it is actually a
+        // due day of the habit (lifecycle, schedule versions, pauses). Today
+        // only counts once it is marked as a clean day.
         let relapsed: BTreeSet<NaiveDate> = entries
             .iter()
             .filter(|entry| !entry.skipped && !entry.completed && entry.amount > 0.0)
             .map(|entry| entry.date)
             .collect();
         let mut clean = BTreeSet::new();
-        let creation = habit.created_at.date_naive();
-        if today >= creation {
+        let creation = habit
+            .start_date
+            .map_or(habit.created_at.date_naive(), |start| {
+                start.max(habit.created_at.date_naive())
+            });
+        let end = habit.end_date.map_or(today, |end| end.min(today));
+        if today >= creation && creation <= end {
             let mut date = creation;
-            while date <= today {
+            while date <= end {
                 let explicit_clean = entries
                     .iter()
                     .any(|entry| entry.date == date && !entry.skipped && entry.completed);
                 let past = date < today;
-                if !habit.is_paused_on(date)
+                if habit.is_due_on_with(date, versions, global_pause)
                     && !skipped.contains(&date)
                     && !relapsed.contains(&date)
                     && (past || explicit_clean)
@@ -267,6 +274,7 @@ fn goal_forecast(
     entries: &[HabitEntry],
     goal_amount: f64,
     today: NaiveDate,
+    completed_dates: &BTreeSet<NaiveDate>,
 ) -> (Option<NaiveDate>, f64) {
     let Some(goal) = habit.goal_total else {
         return (None, 0.0);
@@ -274,18 +282,34 @@ fn goal_forecast(
     if goal_amount >= goal {
         return (Some(today), 0.0);
     }
-    let created = habit.created_at.date_naive();
+    let created = habit
+        .start_date
+        .map_or(habit.created_at.date_naive(), |start| {
+            start.max(habit.created_at.date_naive())
+        });
     let window_start = today - Days::new(29);
     let effective_start = created.max(window_start);
     let days = (today - effective_start).num_days() + 1;
     if days <= 0 {
         return (None, 0.0);
     }
-    let recent: f64 = entries
-        .iter()
-        .filter(|entry| !entry.skipped && entry.date >= effective_start && entry.date <= today)
-        .map(|entry| entry.amount)
-        .sum();
+    let recent: f64 = if habit.negative {
+        completed_dates
+            .iter()
+            .filter(|date| **date >= effective_start && **date <= today)
+            .count() as f64
+    } else {
+        entries
+            .iter()
+            .filter(|entry| {
+                !entry.skipped
+                    && entry.date >= effective_start
+                    && entry.date <= today
+                    && entry.amount.is_finite()
+            })
+            .map(|entry| entry.amount)
+            .sum()
+    };
     let rate = recent / days as f64;
     if !rate.is_finite() || rate <= 0.0 {
         return (None, 0.0);
@@ -425,6 +449,7 @@ pub struct HabitService {
     habits: Arc<dyn HabitRepository>,
     entries: Arc<dyn HabitEntryRepository>,
     clock: Arc<dyn Clock>,
+    settings: Option<Arc<dyn SettingsRepository>>,
 }
 
 impl HabitService {
@@ -438,7 +463,26 @@ impl HabitService {
             habits,
             entries,
             clock,
+            settings: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_settings(mut self, settings: Arc<dyn SettingsRepository>) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
+    fn global_pause(&self) -> Option<(NaiveDate, NaiveDate)> {
+        self.settings
+            .as_ref()
+            .and_then(|settings| settings.load().ok())
+            .and_then(|settings| {
+                settings
+                    .global_pause_from
+                    .zip(settings.global_pause_until)
+                    .filter(|(from, until)| from <= until)
+            })
     }
 
     pub fn create_habit(&self, command: NewHabit) -> AppResult<Habit> {
@@ -479,6 +523,8 @@ impl HabitService {
             &command.if_then,
             command.reminders,
         )?;
+        let today = self.clock.today();
+        habit.set_pause_range(command.paused_until.map(|_| today), command.paused_until);
         self.apply_next_habit_link(&mut habit, command.next_habit_id)?;
         let next_order = self
             .habits
@@ -490,13 +536,13 @@ impl HabitService {
             .saturating_add(1);
         habit.sort_order = next_order;
         self.habits.upsert(&habit)?;
-        let _ = self.habits.record_schedule(
+        self.habits.record_schedule(
             habit.id,
             &habit.schedule,
             habit
                 .start_date
                 .unwrap_or_else(|| habit.created_at.date_naive()),
-        );
+        )?;
         tracing::info!(habit = %habit.id, "habit created");
         Ok(habit)
     }
@@ -568,15 +614,21 @@ impl HabitService {
             &command.if_then,
             command.reminders,
         )?;
+        if command.paused_until == previous.paused_until {
+            habit.paused_from = previous.paused_from;
+            habit.paused_until = previous.paused_until;
+        } else {
+            let today = self.clock.today();
+            habit.set_pause_range(command.paused_until.map(|_| today), command.paused_until);
+        }
         self.apply_next_habit_link(&mut habit, command.next_habit_id)?;
         let changed_at = self.clock.now_utc();
         habit.touch(changed_at);
         self.record_changes(&previous, &habit, changed_at)?;
         self.habits.upsert(&habit)?;
         if previous.schedule != habit.schedule {
-            let _ = self
-                .habits
-                .record_schedule(habit.id, &habit.schedule, self.clock.today());
+            self.habits
+                .record_schedule(habit.id, &habit.schedule, self.clock.today())?;
         }
         tracing::info!(habit = %habit.id, "habit updated");
         Ok(habit)
@@ -617,9 +669,10 @@ impl HabitService {
     /// global pause when `None`. Returns how many habits changed.
     pub fn apply_global_pause(&self, until: Option<NaiveDate>) -> AppResult<usize> {
         let mut changed = 0;
+        let today = self.clock.today();
         for mut habit in self.habits.list(false)? {
             if habit.paused_until != until {
-                habit.set_paused_until(until);
+                habit.set_pause_range(until.map(|_| today), until);
                 habit.touch(self.clock.now_utc());
                 self.habits.upsert(&habit)?;
                 changed += 1;
@@ -879,10 +932,12 @@ impl HabitService {
             .into_iter()
             .filter(|entry| entry.habit_id == id)
             .collect();
+        let versions = self.habits.schedule_versions(id)?;
+        let global_pause = self.global_pause();
         let mut due_days = 0_u32;
         let mut done_days = 0_u32;
         for date in range.iter_dates() {
-            if !habit.is_active_on(date) || !habit.is_due_on(date) {
+            if !habit.is_due_on_with(date, &versions, global_pause) {
                 continue;
             }
             due_days += 1;
@@ -962,7 +1017,8 @@ impl HabitService {
     /// Pauses the habit through `until` (inclusive) or lifts the pause.
     pub fn set_paused_until(&self, id: HabitId, until: Option<NaiveDate>) -> AppResult<()> {
         let mut habit = self.require_habit(id)?;
-        habit.set_paused_until(until);
+        let today = self.clock.today();
+        habit.set_pause_range(until.map(|_| today), until);
         habit.touch(self.clock.now_utc());
         self.habits.upsert(&habit)?;
         Ok(())
@@ -984,19 +1040,32 @@ impl HabitService {
 
     /// Adds one unit of progress; logging the first unit creates the entry.
     pub fn increment_habit(&self, id: HabitId, date: NaiveDate) -> AppResult<HabitEntry> {
+        self.increment_habit_with_offset(id, date, None)
+    }
+
+    /// Adds one unit and remembers the local UTC offset for time-of-day stats.
+    pub fn increment_habit_with_offset(
+        &self,
+        id: HabitId,
+        date: NaiveDate,
+        offset_minutes: Option<i32>,
+    ) -> AppResult<HabitEntry> {
         let habit = self.require_habit(id)?;
         let now = self.clock.now_utc();
         if habit.negative {
-            return self.log_habit(id, date, None, "");
+            return self.log_habit_detailed(id, date, None, "", None, offset_minutes);
         }
-        let entry = match self.entries.find(id, date)? {
-            Some(existing) => {
-                let next_amount = existing.amount + 1.0;
-                let mut updated = existing.with_amount_for(&habit, next_amount, now)?;
-                updated.push_event(now, next_amount, 1.0);
-                updated
-            }
-            None => HabitEntry::log(&habit, date, 1.0, "", now)?,
+        let entry = if let Some(existing) = self.entries.find(id, date)? {
+            let next_amount = existing.amount + 1.0;
+            let existing_offset = existing.timezone_offset_minutes;
+            let mut updated = existing.with_amount_for(&habit, next_amount, now)?;
+            updated.timezone_offset_minutes = existing_offset.or(offset_minutes);
+            updated.push_event(now, next_amount, 1.0);
+            updated
+        } else {
+            let mut created = HabitEntry::log(&habit, date, 1.0, "", now)?;
+            created.timezone_offset_minutes = offset_minutes;
+            created
         };
         self.entries.upsert(&entry)?;
         self.entries
@@ -1029,11 +1098,20 @@ impl HabitService {
     /// Logs the minimal version for a hard day (keeps the streak alive without
     /// counting as a full completion).
     pub fn log_minimum_habit(&self, id: HabitId, date: NaiveDate) -> AppResult<HabitEntry> {
+        self.log_minimum_habit_with_offset(id, date, None)
+    }
+
+    pub fn log_minimum_habit_with_offset(
+        &self,
+        id: HabitId,
+        date: NaiveDate,
+        offset_minutes: Option<i32>,
+    ) -> AppResult<HabitEntry> {
         let habit = self.require_habit(id)?;
         let amount = habit.min_amount.ok_or_else(|| {
             AppError::invalid("У привычки не задана минимальная версия — измените её в редакторе.")
         })?;
-        self.log_habit(id, date, Some(amount), "")
+        self.log_habit_detailed(id, date, Some(amount), "", None, offset_minutes)
     }
 
     /// Explicitly sets the amount logged for a day (inline editing).
@@ -1180,24 +1258,43 @@ impl HabitService {
 
     /// Habits expected today with their entries and streaks.
     pub fn today(&self, today: NaiveDate, week_start: DayOfWeek) -> AppResult<Vec<TodayHabit>> {
-        let habits: Vec<Habit> = self
+        let global_pause = self.global_pause();
+        let candidates: Vec<Habit> = self
             .habits
             .list(false)?
             .into_iter()
-            .filter(|habit| habit.is_active_on(today) && habit.is_due_on(today))
+            .filter(|habit| habit.is_active_on(today))
+            .collect();
+        let mut schedules = std::collections::BTreeMap::new();
+        for habit in &candidates {
+            schedules.insert(habit.id, self.habits.schedule_versions(habit.id)?);
+        }
+        let habits: Vec<Habit> = candidates
+            .into_iter()
+            .filter(|habit| {
+                let versions = schedules.get(&habit.id).map_or(&[][..], Vec::as_slice);
+                habit.is_due_on_with(today, versions, global_pause)
+            })
             .collect();
         let mut history = load_history(self.entries.as_ref(), &habits, today)?;
         let mut board = Vec::with_capacity(habits.len());
         for habit in habits {
             let entries = history.remove(&habit.id).unwrap_or_default();
-            let (completed, relapsed, skipped) = streak_sets(&habit, &entries, today);
+            let versions = schedules.get(&habit.id).map_or(&[][..], Vec::as_slice);
+            let (completed, relapsed, skipped) =
+                streak_sets(&habit, &entries, today, versions, global_pause);
             let entry = entries.iter().find(|entry| entry.date == today).cloned();
+            let due_on = |date: NaiveDate| habit.is_due_on_with(date, versions, global_pause);
             let streak =
-                habit.streak_with_lapses(&completed, &relapsed, &skipped, today, week_start);
+                habit.streak_with_due(&completed, &relapsed, &skipped, today, week_start, &due_on);
             let skipped_today = entry.as_ref().is_some_and(|entry| entry.skipped);
             let target = habit.target_for(today);
             let amount = entry.as_ref().map_or(0.0, |entry| entry.amount);
-            let ratio = if target > 0.0 {
+            let ratio = if entry.as_ref().is_some_and(|entry| entry.completed) {
+                1.0
+            } else if entry.as_ref().is_none() || target <= 0.0 {
+                0.0
+            } else {
                 match habit.direction {
                     HabitDirection::AtLeast => amount / target,
                     HabitDirection::AtMost => {
@@ -1208,8 +1305,6 @@ impl HabitService {
                         }
                     }
                 }
-            } else {
-                0.0
             };
             let progress_percent =
                 ((ratio.clamp(0.0, 1.0)) * 100.0).round().clamp(0.0, 100.0) as u8;
@@ -1244,7 +1339,12 @@ impl HabitService {
         week_start: DayOfWeek,
     ) -> AppResult<Vec<HabitOverview>> {
         let habits = self.habits.list(include_archived)?;
+        let global_pause = self.global_pause();
         let mut history = load_history(self.entries.as_ref(), &habits, today)?;
+        let mut schedules = std::collections::BTreeMap::new();
+        for habit in &habits {
+            schedules.insert(habit.id, self.habits.schedule_versions(habit.id)?);
+        }
         let since_week_start =
             (today.weekday().num_days_from_monday() + 7 - week_start.index() as u32) % 7;
         let week_start_date = today - Days::new(u64::from(since_week_start));
@@ -1252,13 +1352,17 @@ impl HabitService {
             .into_iter()
             .map(|habit| {
                 let entries = history.remove(&habit.id).unwrap_or_default();
-                let (completed, relapsed, skipped_set) = streak_sets(&habit, &entries, today);
-                let streak = habit.streak_with_lapses(
+                let versions = schedules.get(&habit.id).map_or(&[][..], Vec::as_slice);
+                let due_on = |date: NaiveDate| habit.is_due_on_with(date, versions, global_pause);
+                let (completed, relapsed, skipped_set) =
+                    streak_sets(&habit, &entries, today, versions, global_pause);
+                let streak = habit.streak_with_due(
                     &completed,
                     &relapsed,
                     &skipped_set,
                     today,
                     week_start,
+                    &due_on,
                 );
                 let total_completed = u32::try_from(completed.len()).unwrap_or(u32::MAX);
                 let week_done = u32::try_from(
@@ -1274,15 +1378,12 @@ impl HabitService {
                     .map(|entry| entry.amount)
                     .sum();
                 if habit.negative {
-                    // Clean days carry amount 0; count them as one unit of
-                    // progress for "days without" totals and challenges.
-                    goal_amount = entries
-                        .iter()
-                        .filter(|entry| entry.completed && !entry.skipped)
-                        .count() as f64;
+                    // Clean days include implicit past clean days and count as
+                    // one unit of progress for "days without" and challenges.
+                    goal_amount = f64::from(total_completed);
                 }
                 let (goal_forecast_date, goal_daily_rate) =
-                    goal_forecast(&habit, &entries, goal_amount, today);
+                    goal_forecast(&habit, &entries, goal_amount, today, &completed);
                 let mut minimum_days = 0_u32;
                 let mut stretch_days = 0_u32;
                 let mut partial_days = 0_u32;
@@ -1325,14 +1426,13 @@ impl HabitService {
                 let mut completed_window = 0_u32;
                 for offset in 0..window_days {
                     let date = window_start + Days::new(offset);
-                    if !habit.is_active_on(date) {
-                        continue;
-                    }
-                    if habit.is_due_on(date) {
+                    let planned = habit.is_due_on_with(date, versions, global_pause)
+                        && !skipped_set.contains(&date);
+                    if planned {
                         expected_window += 1.0;
-                    }
-                    if completed.contains(&date) {
-                        completed_window += 1;
+                        if completed.contains(&date) {
+                            completed_window += 1;
+                        }
                     }
                 }
                 let stability_percent = if expected_window > 0.0 {
@@ -1471,13 +1571,30 @@ impl HabitService {
         habit_id: HabitId,
         date: NaiveDate,
     ) -> AppResult<Option<HabitEntry>> {
+        self.toggle_habit_with_offset(habit_id, date, None)
+    }
+
+    /// Checkbox toggle that records the local UTC offset on new entries.
+    pub fn toggle_habit_with_offset(
+        &self,
+        habit_id: HabitId,
+        date: NaiveDate,
+        offset_minutes: Option<i32>,
+    ) -> AppResult<Option<HabitEntry>> {
         if let Some(entry) = self.entries.find(habit_id, date)?
             && (entry.completed || entry.skipped)
         {
             self.entries.delete(habit_id, date)?;
             return Ok(None);
         }
-        Ok(Some(self.log_habit(habit_id, date, None, "")?))
+        Ok(Some(self.log_habit_detailed(
+            habit_id,
+            date,
+            None,
+            "",
+            None,
+            offset_minutes,
+        )?))
     }
 
     /// Marks the day as skipped (excused): keeps the streak alive.

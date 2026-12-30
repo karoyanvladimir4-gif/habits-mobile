@@ -385,22 +385,39 @@ impl AppController {
                 .and_then(|range| self.services.sleep.history(range).ok())
                 .unwrap_or_default();
             let consistency = sleep_stats(&sleep_history).consistency_score;
+            let today_actual_sleep: Option<u32> = {
+                let today_nights: Vec<&SleepRecord> = sleep_history
+                    .iter()
+                    .filter(|record| record.date == today && record.kind == SleepKind::Night)
+                    .collect();
+                if today_nights.is_empty() {
+                    None
+                } else {
+                    Some(today_nights.iter().fold(0_u32, |sum, record| {
+                        sum.saturating_add(record.actual_sleep_minutes())
+                    }))
+                }
+            };
             if goal > 0 {
                 let days = settings.sleep.rolling_debt_days.clamp(7, 30);
-                if let Some(debt) = habits_analytics::sleep_stats::rolling_sleep_debt(
+                if let Some(report) = habits_analytics::sleep_stats::rolling_sleep_debt_report(
                     &sleep_history,
                     today,
                     days,
                     goal,
                 ) {
+                    let debt = report.debt_minutes;
+                    let coverage = format!(" · ночей: {} из {days}", report.recorded_nights);
                     let label = if debt > 0 {
                         format!(
-                            "Недосып за {days} дн.: {}",
+                            "Недосып за {} ночей: {}{coverage}",
+                            report.recorded_nights,
                             format::duration_ru(u32::try_from(debt).unwrap_or(0))
                         )
                     } else {
                         format!(
-                            "Запас сна за {days} дн.: +{}",
+                            "Запас сна за {} ночей: +{}{coverage}",
+                            report.recorded_nights,
                             format::duration_ru(u32::try_from(-debt).unwrap_or(0))
                         )
                     };
@@ -413,8 +430,12 @@ impl AppController {
             }
             match self.services.sleep.night(today) {
                 Ok(Some(record)) => {
-                    let duration = record.duration_minutes();
-                    state.set_sleep_last_night(format::duration_ru(duration).into());
+                    state.set_sleep_last_night(
+                        format::duration_ru(
+                            today_actual_sleep.unwrap_or_else(|| record.actual_sleep_minutes()),
+                        )
+                        .into(),
+                    );
                     state.set_sleep_quality(i32::from(record.quality.value()));
                     state.set_sleep_has_record(true);
                     state.set_sleep_bedtime(
@@ -448,7 +469,7 @@ impl AppController {
                             )
                             .into(),
                     );
-                    let (label, met) = goal_text(Some(duration));
+                    let (label, met) = goal_text(today_actual_sleep);
                     state.set_sleep_goal_label(label.into());
                     state.set_sleep_goal_met(met);
                     today_night = Some(record);
@@ -459,7 +480,7 @@ impl AppController {
                     state.set_sleep_has_record(false);
                     state.set_sleep_window_label("".into());
                     state.set_sleep_consistency("Запишите сон, чтобы видеть стабильность.".into());
-                    let (label, met) = goal_text(None);
+                    let (label, met) = goal_text(today_actual_sleep);
                     state.set_sleep_goal_label(label.into());
                     state.set_sleep_goal_met(met);
                 }
@@ -479,7 +500,10 @@ impl AppController {
                 state.set_nap_exists(false);
                 state.set_nap_summary("".into());
             } else {
-                let total_minutes: u32 = naps.iter().map(SleepRecord::duration_minutes).sum();
+                let total_minutes: u32 = naps
+                    .iter()
+                    .map(SleepRecord::actual_sleep_minutes)
+                    .fold(0_u32, u32::saturating_add);
                 let mut summary = format!("Дневной сон: {}", format::duration_ru(total_minutes));
                 if settings.sleep.show_bedtime || settings.sleep.show_wake {
                     if naps.len() == 1 {
@@ -851,7 +875,11 @@ impl AppController {
             .habits
             .get_habit(habit_id)
             .map_or_else(|_| "Привычка".to_owned(), |habit| habit.name.to_string());
-        match self.services.habits.toggle_habit(habit_id, today) {
+        match self.services.habits.toggle_habit_with_offset(
+            habit_id,
+            today,
+            Some(self.habit_offset_minutes()),
+        ) {
             Ok(entry) => {
                 let completed = entry.as_ref().is_some_and(|entry| entry.completed);
                 let message = if completed {
@@ -896,7 +924,11 @@ impl AppController {
             .entry_for(habit_id, today)
             .ok()
             .flatten();
-        match self.services.habits.increment_habit(habit_id, today) {
+        match self.services.habits.increment_habit_with_offset(
+            habit_id,
+            today,
+            Some(self.habit_offset_minutes()),
+        ) {
             Ok(entry) => {
                 let name = self
                     .services
@@ -966,7 +998,11 @@ impl AppController {
             .entry_for(habit_id, today)
             .ok()
             .flatten();
-        match self.services.habits.log_minimum_habit(habit_id, today) {
+        match self.services.habits.log_minimum_habit_with_offset(
+            habit_id,
+            today,
+            Some(self.habit_offset_minutes()),
+        ) {
             Ok(entry) => {
                 let message = format!(
                     "Минимум засчитан: {} {}",
@@ -1009,11 +1045,14 @@ impl AppController {
             .habits
             .get_habit(habit_id)
             .map_or_else(|_| "Привычка".to_owned(), |habit| habit.name.to_string());
-        match self
-            .services
-            .habits
-            .log_habit(habit_id, today, Some(1.0), "")
-        {
+        match self.services.habits.log_habit_detailed(
+            habit_id,
+            today,
+            Some(1.0),
+            "",
+            None,
+            Some(self.habit_offset_minutes()),
+        ) {
             Ok(_) => {
                 self.feedback(false, true);
                 self.remember_habit_undo(
@@ -1345,9 +1384,14 @@ impl AppController {
         let batch = self.services.repos.atomically(|| {
             for item in &board {
                 if !item.is_completed() && !item.skipped {
-                    self.services
-                        .habits
-                        .log_habit(item.habit.id, today, None, "")?;
+                    self.services.habits.log_habit_detailed(
+                        item.habit.id,
+                        today,
+                        None,
+                        "",
+                        None,
+                        Some(self.habit_offset_minutes()),
+                    )?;
                     touched.push((item.habit.id, today, item.entry.clone()));
                     marked += 1;
                 }
@@ -1521,7 +1565,11 @@ impl AppController {
                 return;
             }
         };
-        match self.services.habits.toggle_habit(habit_id, self.today()) {
+        match self.services.habits.toggle_habit_with_offset(
+            habit_id,
+            self.today(),
+            Some(self.habit_offset_minutes()),
+        ) {
             Ok(_) => {
                 self.refresh_quick_panel();
                 if ui.global::<AppState>().get_page() == 0 {
@@ -1674,10 +1722,14 @@ impl AppController {
                     && timer.phase == habits_domain::settings::TimerPhase::Work
                 {
                     // Auto-complete the linked habit for the session's date.
-                    let _ = self
-                        .services
-                        .habits
-                        .log_habit(habit_id, timer.date, None, "");
+                    let _ = self.services.habits.log_habit_detailed(
+                        habit_id,
+                        timer.date,
+                        None,
+                        "",
+                        None,
+                        Some(self.habit_offset_minutes()),
+                    );
                 }
                 if let Err(error) = self.update_settings(|settings| settings.active_timer = None) {
                     fail(&ui, error.user_message());
@@ -1947,7 +1999,14 @@ impl AppController {
             .habits
             .get_habit(habit_id)
             .map_or_else(|_| "Привычка".to_owned(), |habit| habit.name.to_string());
-        match self.services.habits.log_habit(habit_id, today, None, "") {
+        match self.services.habits.log_habit_detailed(
+            habit_id,
+            today,
+            None,
+            "",
+            None,
+            Some(self.habit_offset_minutes()),
+        ) {
             Ok(_) => {
                 self.remember_habit_undo(
                     habit_id,

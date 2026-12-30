@@ -6,11 +6,15 @@ use crate::stats::{mean, stddev};
 
 /// Pearson correlation coefficient.
 ///
-/// Returns `None` when fewer than three paired observations are available or
-/// when one of the series has no variance (the coefficient is undefined).
+/// Returns `None` when fewer than three paired observations are available,
+/// when an input contains a non-finite value, or when one of the series has
+/// no variance (the coefficient is undefined).
 #[must_use]
 pub fn pearson(xs: &[f64], ys: &[f64]) -> Option<f64> {
     if xs.len() != ys.len() || xs.len() < 3 {
+        return None;
+    }
+    if xs.iter().chain(ys).any(|value| !value.is_finite()) {
         return None;
     }
     let mean_x = mean(xs)?;
@@ -26,7 +30,11 @@ pub fn pearson(xs: &[f64], ys: &[f64]) -> Option<f64> {
         .map(|(x, y)| (x - mean_x) * (y - mean_y))
         .sum::<f64>()
         / xs.len() as f64;
-    Some((covariance / (std_x * std_y)).clamp(-1.0, 1.0))
+    let r = covariance / (std_x * std_y);
+    if !r.is_finite() {
+        return None;
+    }
+    Some(r.clamp(-1.0, 1.0))
 }
 
 /// Pearson correlation over `(x, y)` pairs.
@@ -101,6 +109,9 @@ pub enum CorrelationStrength {
 
 #[must_use]
 pub fn strength(r: f64) -> CorrelationStrength {
+    if !r.is_finite() {
+        return CorrelationStrength::None;
+    }
     match r.abs() {
         value if value < 0.2 => CorrelationStrength::None,
         value if value < 0.4 => CorrelationStrength::Weak,
@@ -126,10 +137,12 @@ mod tests {
     }
 
     #[test]
-    fn guards_against_constant_series_and_short_input() {
+    fn guards_against_constant_series_short_input_and_nan() {
         assert!(pearson(&[1.0, 1.0, 1.0], &[1.0, 2.0, 3.0]).is_none());
         assert!(pearson(&[1.0, 2.0], &[1.0, 2.0]).is_none());
         assert!(pearson(&[1.0, 2.0, 3.0], &[1.0, 2.0]).is_none());
+        assert!(pearson(&[1.0, f64::NAN, 3.0], &[1.0, 2.0, 3.0]).is_none());
+        assert!(pearson(&[1.0, 2.0, f64::INFINITY], &[1.0, 2.0, 3.0]).is_none());
     }
 
     #[test]
@@ -146,6 +159,8 @@ mod tests {
         assert_eq!(strength(-0.3), CorrelationStrength::Weak);
         assert_eq!(strength(0.5), CorrelationStrength::Moderate);
         assert_eq!(strength(-0.9), CorrelationStrength::Strong);
+        assert_eq!(strength(f64::NAN), CorrelationStrength::None);
+        assert_eq!(strength(f64::INFINITY), CorrelationStrength::None);
     }
 
     #[test]

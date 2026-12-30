@@ -1024,6 +1024,9 @@ pub struct AppSettings {
     /// belongs to the previous day).
     #[serde(default)]
     pub day_start_hour: u8,
+    /// First day of the global pause (inclusive).
+    #[serde(default)]
+    pub global_pause_from: Option<NaiveDate>,
     /// Global pause for every habit until this date (inclusive).
     #[serde(default)]
     pub global_pause_until: Option<NaiveDate>,
@@ -1503,6 +1506,7 @@ impl Default for AppSettings {
             simple_mode: false,
             onboarding_goal: String::new(),
             day_start_hour: 0,
+            global_pause_from: None,
             global_pause_until: None,
             privacy_protect_recents: true,
             streak_freezes_per_month: 0,
@@ -1730,6 +1734,14 @@ impl AppSettings {
 
         // ---- 0.5 additions ---------------------------------------------------
         self.day_start_hour = self.day_start_hour.min(6);
+        match (self.global_pause_from, self.global_pause_until) {
+            (Some(from), Some(until)) if from <= until => {}
+            (None, None) => {}
+            (_, until) => {
+                // Keep a legacy `until`-only pause on that single day.
+                self.global_pause_from = until;
+            }
+        }
         self.streak_freezes_per_month = self.streak_freezes_per_month.min(8);
         self.correlation_min_pairs = self.correlation_min_pairs.clamp(3, 100);
         if self.onboarding_goal.chars().count() > 20 {

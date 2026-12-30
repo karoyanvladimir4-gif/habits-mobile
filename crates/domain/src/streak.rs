@@ -67,8 +67,32 @@ pub fn calculate_with_lapses(
     today: NaiveDate,
     week_start: DayOfWeek,
 ) -> StreakSummary {
+    calculate_with_due(
+        habit,
+        completed_dates,
+        relapsed_dates,
+        skipped_dates,
+        today,
+        week_start,
+        &|date| habit.is_due_on(date),
+    )
+}
+
+/// Full lifecycle-aware streak calculation. `due_on` is the single source of
+/// truth for which days belong to the habit (creation, archive, pauses,
+/// schedule versions, global pause).
+#[must_use]
+pub fn calculate_with_due(
+    habit: &Habit,
+    completed_dates: &BTreeSet<NaiveDate>,
+    relapsed_dates: &BTreeSet<NaiveDate>,
+    skipped_dates: &BTreeSet<NaiveDate>,
+    today: NaiveDate,
+    week_start: DayOfWeek,
+    due_on: &dyn Fn(NaiveDate) -> bool,
+) -> StreakSummary {
     if habit.negative {
-        let summary = daily_streak(habit, completed_dates, skipped_dates, today);
+        let summary = daily_streak(habit, completed_dates, skipped_dates, today, due_on);
         if relapsed_dates.contains(&today) {
             return StreakSummary {
                 current: 0,
@@ -80,12 +104,12 @@ pub fn calculate_with_lapses(
     }
     match habit.schedule {
         HabitSchedule::TimesPerWeek { times } => {
-            weekly_streak(habit, completed_dates, today, week_start, times)
+            weekly_streak(habit, completed_dates, today, week_start, times, due_on)
         }
         HabitSchedule::TimesPerMonth { times } => {
-            monthly_streak(habit, completed_dates, today, times)
+            monthly_streak(habit, completed_dates, today, times, due_on)
         }
-        _ => daily_streak(habit, completed_dates, skipped_dates, today),
+        _ => daily_streak(habit, completed_dates, skipped_dates, today, due_on),
     }
 }
 
@@ -107,8 +131,13 @@ fn monthly_streak(
     completed_dates: &BTreeSet<NaiveDate>,
     today: NaiveDate,
     quota: u8,
+    due_on: &dyn Fn(NaiveDate) -> bool,
 ) -> StreakSummary {
-    let creation = habit.created_at.date_naive();
+    let creation = habit
+        .start_date
+        .map_or(habit.created_at.date_naive(), |start| {
+            start.max(habit.created_at.date_naive())
+        });
     if today < creation {
         return StreakSummary::empty(StreakUnit::Months);
     }
@@ -117,7 +146,10 @@ fn monthly_streak(
     let current_month = start_of_month(today);
     let count_in_month = |month: NaiveDate| -> u32 {
         let next = next_month_start(month);
-        completed_dates.range(month..next).count() as u32
+        completed_dates
+            .range(month..next)
+            .filter(|date| **date <= today && due_on(**date))
+            .count() as u32
     };
     let mut current = 0_u32;
     let mut month = current_month;
@@ -157,17 +189,24 @@ fn daily_streak(
     completed_dates: &BTreeSet<NaiveDate>,
     skipped_dates: &BTreeSet<NaiveDate>,
     today: NaiveDate,
+    due_on: &dyn Fn(NaiveDate) -> bool,
 ) -> StreakSummary {
-    let creation = habit.created_at.date_naive();
+    let creation = habit
+        .start_date
+        .map_or(habit.created_at.date_naive(), |start| {
+            start.max(habit.created_at.date_naive())
+        });
+    let end = habit.end_date.map_or(today, |end| end.min(today));
     if today < creation {
         return StreakSummary::empty(StreakUnit::Days);
     }
 
-    // Paused and skipped days are not expected: they neither count nor break.
+    // Paused, excused and out-of-plan days are not expected: they neither
+    // count nor break the streak.
     let due_dates: Vec<NaiveDate> = creation
         .iter_days()
-        .take_while(|date| *date <= today)
-        .filter(|date| habit.is_due_on(*date) && !skipped_dates.contains(date))
+        .take_while(|date| *date <= end)
+        .filter(|date| due_on(*date) && !skipped_dates.contains(date))
         .collect();
 
     let mut current = 0_u32;
@@ -215,8 +254,13 @@ fn weekly_streak(
     today: NaiveDate,
     week_start: DayOfWeek,
     quota: u8,
+    due_on: &dyn Fn(NaiveDate) -> bool,
 ) -> StreakSummary {
-    let creation = habit.created_at.date_naive();
+    let creation = habit
+        .start_date
+        .map_or(habit.created_at.date_naive(), |start| {
+            start.max(habit.created_at.date_naive())
+        });
     if today < creation {
         return StreakSummary::empty(StreakUnit::Weeks);
     }
@@ -226,7 +270,10 @@ fn weekly_streak(
 
     let count_in_week = |week: NaiveDate| -> u32 {
         let end = week + chrono::Days::new(6);
-        completed_dates.range(week..=end).count() as u32
+        completed_dates
+            .range(week..=end)
+            .filter(|date| **date <= today && due_on(**date))
+            .count() as u32
     };
 
     let mut current = 0_u32;

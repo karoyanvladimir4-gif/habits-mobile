@@ -2,10 +2,13 @@
 //! completion status of every day, so the UI can show both "how much was
 //! done" and "which habit was done on which day".
 
+use std::sync::Arc;
+
 use chrono::NaiveDate;
 use habits_analytics::productivity::ProductivityWeights;
 use habits_analytics::summary::DaySummary;
 use habits_domain::ids::HabitId;
+use habits_domain::ports::Clock;
 use habits_domain::range::DateRange;
 use habits_domain::time_entry::TimeEntry;
 use serde::{Deserialize, Serialize};
@@ -73,12 +76,25 @@ pub struct CalendarMonth {
 #[derive(Clone)]
 pub struct CalendarService {
     reads: ReadRepositories,
+    clock: Option<Arc<dyn Clock>>,
 }
 
 impl CalendarService {
     #[must_use]
     pub const fn new(reads: ReadRepositories) -> Self {
-        Self { reads }
+        Self { reads, clock: None }
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    fn today(&self) -> NaiveDate {
+        self.clock
+            .as_ref()
+            .map_or_else(|| chrono::Local::now().date_naive(), |clock| clock.today())
     }
 
     pub fn month(&self, year: i32, month: u32) -> AppResult<CalendarMonth> {
@@ -87,7 +103,7 @@ impl CalendarService {
 
     /// Projects any date range (a month, a week) into daily summaries.
     pub fn range(&self, range: DateRange) -> AppResult<CalendarMonth> {
-        let aggregate = RangeAggregate::load(&self.reads, range)?;
+        let aggregate = RangeAggregate::load_at(&self.reads, range, self.today())?;
         let habits: Vec<CalendarHabit> = aggregate
             .habits
             .iter()
@@ -99,6 +115,7 @@ impl CalendarService {
             })
             .collect();
 
+        let today = self.today();
         let days = range
             .iter_dates()
             .map(|date| {
@@ -109,13 +126,36 @@ impl CalendarService {
                     .filter(|habit| habit.is_active_on(date))
                     .map(|habit| {
                         let entry = aggregate.entry(habit.id, date);
+                        let schedule = habit.schedule_on(date, aggregate.versions(habit.id));
+                        let skipped = entry.is_some_and(|entry| entry.skipped);
+                        let due = if schedule.is_flexible() {
+                            !skipped && entry.is_some()
+                        } else {
+                            !skipped
+                                && habit.is_due_on_with(
+                                    date,
+                                    aggregate.versions(habit.id),
+                                    aggregate.global_pause(),
+                                )
+                        };
+                        let completed = if !due {
+                            false
+                        } else if habit.negative {
+                            if date < today {
+                                entry.is_none_or(|entry| entry.completed)
+                            } else {
+                                entry.is_some_and(|entry| entry.completed)
+                            }
+                        } else {
+                            entry.is_some_and(|entry| entry.completed && !entry.skipped)
+                        };
                         DayHabitStatus {
                             habit_id: habit.id,
                             name: habit.name.to_string(),
-                            due: habit.is_due_on(date),
-                            completed: entry.is_some_and(|entry| entry.completed),
+                            due,
+                            completed,
                             has_entry: entry.is_some(),
-                            skipped: entry.is_some_and(|entry| entry.skipped),
+                            skipped,
                             amount: entry.map_or(0.0, |entry| entry.amount),
                             target: entry
                                 .map_or(habit.target.value(), |entry| entry.target_snapshot),

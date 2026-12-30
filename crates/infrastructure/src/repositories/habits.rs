@@ -20,7 +20,7 @@ const COLUMNS: &str = "id, name, description, category, schedule_json, target, u
                        challenge_days, min_amount, stretch_amount, goal_deadline, sort_order, \
                        negative, routine, subtasks_json, next_habit_id, weekday_targets_json, icon, \
                        start_date, end_date, direction, motivation, cue, if_then, reminders_json, \
-                       updated_at";
+                       updated_at, paused_from";
 
 #[derive(Clone)]
 pub struct SqliteHabitRepository {
@@ -38,6 +38,7 @@ fn row_to_habit(row: &Row<'_>) -> rusqlite::Result<Habit> {
     let reminder: Option<String> = row.get(8)?;
     let archived_at: Option<String> = row.get(10)?;
     let paused_until: Option<String> = row.get(12)?;
+    let paused_from: Option<String> = row.get(33)?;
     let challenge: Option<i64> = row.get(14)?;
     let goal_deadline: Option<String> = row.get(17)?;
     let next_habit: Option<String> = row.get(22)?;
@@ -62,6 +63,10 @@ fn row_to_habit(row: &Row<'_>) -> rusqlite::Result<Habit> {
             .map_err(|_| invalid_data("habit icon out of range".to_owned()))?,
         reminder: codec::optional_time_from_db(reminder).map_err(conversion_error)?,
         pinned: row.get::<_, i64>(11)? != 0,
+        paused_from: paused_from
+            .map(|value| codec::date_from_db(&value))
+            .transpose()
+            .map_err(conversion_error)?,
         paused_until: paused_until
             .map(|value| codec::date_from_db(&value))
             .transpose()
@@ -128,10 +133,10 @@ impl HabitRepository for SqliteHabitRepository {
                                      stretch_amount, goal_deadline, sort_order, negative, routine,
                                      subtasks_json, next_habit_id, weekday_targets_json, icon,
                                      start_date, end_date, direction, motivation, cue, if_then,
-                                     reminders_json, updated_at)
+                                     reminders_json, updated_at, paused_from)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                          ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29,
-                         ?30, ?31, ?32, ?33)
+                         ?30, ?31, ?32, ?33, ?34)
                  ON CONFLICT(id) DO UPDATE SET
                      name = excluded.name,
                      description = excluded.description,
@@ -163,7 +168,8 @@ impl HabitRepository for SqliteHabitRepository {
                      cue = excluded.cue,
                      if_then = excluded.if_then,
                      reminders_json = excluded.reminders_json,
-                     updated_at = excluded.updated_at",
+                     updated_at = excluded.updated_at,
+                     paused_from = excluded.paused_from",
                 params![
                     habit.id.to_string(),
                     habit.name.as_str(),
@@ -198,6 +204,7 @@ impl HabitRepository for SqliteHabitRepository {
                     habit.if_then,
                     serde_json::to_string(&habit.reminders).map_err(data_error)?,
                     codec::instant_to_db(habit.updated_at),
+                    habit.paused_from.map(codec::date_to_db),
                 ],
             )
             .map_err(map_sqlite_error)?;
